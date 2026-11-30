@@ -35,6 +35,7 @@
 
 # Generated docs
 /dsl.md
+/docs/
 
 # Junk
 dist
