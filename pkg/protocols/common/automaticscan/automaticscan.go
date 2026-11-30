@@ -565,6 +565,7 @@ func (s *Service) cachedHTTPProbeFailed(input *contextargs.MetaInput) bool {
 // getTagsUsingDetectionTemplates returns tags using detection templates
 func (s *Service) getTagsUsingDetectionTemplates(input *contextargs.MetaInput, skipHTTPTemplates ...bool) ([]string, int) {
 	ctx := context.Background()
+	portProbe := s.newFingerprintPortProbe(input)
 
 	ctxArgs := contextargs.NewWithInput(ctx, input.Input)
 	skipHTTP := len(skipHTTPTemplates) > 0 && skipHTTPTemplates[0]
@@ -582,6 +583,10 @@ func (s *Service) getTagsUsingDetectionTemplates(input *contextargs.MetaInput, s
 		sg.Add()
 		go func(template *templates.Template) {
 			defer sg.Done()
+			if portProbe.skipTemplate(template) {
+				progress.IncrementSkippedRequests(s.opts.Progress, int64(template.EstimatedRequestsForTarget(input.Input)))
+				return
+			}
 			ctx := scan.NewScanContext(ctx, ctxArgs)
 			ctx.OnResult = func(event *output.InternalWrappedEvent) {
 				if event == nil {

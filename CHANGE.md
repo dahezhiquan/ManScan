@@ -1,3 +1,11 @@
+## 2026-11-30 17:32 自动指纹复用 TCP 端口探测结果
+
+- 变动目录：`pkg/protocols/common/automaticscan/`。
+- `automaticscan.go`：自动指纹执行前检查目标端口探测结果，对确定全部端口不可达的 TCP 指纹模板记录跳过进度。
+- `fingerprint_ports.go`：针对 HTTP 目标，将静态 TCP 指纹端点按目标和端口去重，复用扫描器拨号器、限速器和超时配置，最多探测三次，并将探测计入进度；排除 HTTP 服务端口和无法安全确定的端点。
+- `fingerprint_ports_test.go`：验证并发模板共享端口失败结果，以及 HTTP 服务端口和动态地址保持原执行行为。
+- 修改目的或影响：减少 FTP 等大量模板对同一不可达端口的重复连接；多端口模板只在全部候选端口不可达时整体跳过，JavaScript、UDP 和动态端点不改变执行行为。
+
 ## 2026-11-30 12:05 通用化测试和文档中的资产地址
 
 - 变动目录：`pkg/input/provider/list/`、`server/internal/`，以及根目录和 `server/` 文档。

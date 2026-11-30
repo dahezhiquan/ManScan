@@ -34,6 +34,7 @@ type ScanStartedNotification struct {
 	TargetCount       int
 	Description       string
 	UserAgent         string
+	ExitIP            string
 	TemplateSelection dto.CreateScanTaskRequest
 }
 
@@ -75,6 +76,7 @@ type notificationService struct {
 	publicURL          string
 	queue              chan ScanStartedNotification
 	vulnerabilityQueue chan HighSeverityVulnerabilityNotification
+	exitIP             func(context.Context) string
 }
 
 // NewNotificationService creates a notification service using plaintext webhooks.
@@ -83,7 +85,7 @@ func NewNotificationService(repo repository.NotificationRepository, templates re
 	if len(publicURL) > 0 {
 		baseURL = publicURL[0]
 	}
-	return &notificationService{repository: repo, templates: templates, sender: sender, logger: logger, publicURL: baseURL, queue: make(chan ScanStartedNotification, 128), vulnerabilityQueue: make(chan HighSeverityVulnerabilityNotification, 512)}
+	return &notificationService{repository: repo, templates: templates, sender: sender, logger: logger, publicURL: baseURL, queue: make(chan ScanStartedNotification, 128), vulnerabilityQueue: make(chan HighSeverityVulnerabilityNotification, 512), exitIP: notificationExitIP}
 }
 
 // Create validates and stores the plaintext webhook before inserting a subscription.
@@ -215,6 +217,7 @@ func (s *notificationService) Test(ctx context.Context, id int64, initiator stri
 		vulnerability := entity.Vulnerability{Severity: "high", VulnerabilityName: "通知连通性测试漏洞", TemplateID: "notification-test", LastFoundAt: time.Now(), AssetEndpoint: &endpoint}
 		return s.deliverHighSeverityVulnerability(ctx, *item, HighSeverityVulnerabilityNotification{TaskID: 0, TaskName: "通知测试（未发起扫描）", Vulnerability: vulnerability})
 	}
+	event.ExitIP = s.exitIP(ctx)
 	return s.deliver(ctx, *item, event, "0（通知测试）")
 }
 
@@ -346,6 +349,7 @@ func validNotificationEvent(event string) bool {
 func (s *notificationService) dispatch(ctx context.Context, event ScanStartedNotification) {
 	var afterID int64
 	templateCount := ""
+	exitIPResolved := false
 	for {
 		if ctx.Err() != nil {
 			return
@@ -381,6 +385,10 @@ func (s *notificationService) dispatch(ctx context.Context, event ScanStartedNot
 			}
 			if !current.Enabled || current.Event != NotificationEventScanStarted {
 				continue
+			}
+			if !exitIPResolved {
+				event.ExitIP = s.exitIP(ctx)
+				exitIPResolved = true
 			}
 			if err = s.deliver(ctx, *current, event, templateCount); err != nil {
 				s.logFailure(event.TaskID, item.ID, "send_failed")

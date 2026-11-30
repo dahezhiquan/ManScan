@@ -59,6 +59,7 @@ func newNotificationTestService(t *testing.T) (*notificationService, *gorm.DB, *
 	}
 	sender := &notificationSenderStub{}
 	svc := NewNotificationService(repository.NewNotificationRepository(db), nil, sender, nil).(*notificationService)
+	svc.exitIP = func(context.Context) string { return "192.0.2.42" }
 	return svc, db, sender
 }
 

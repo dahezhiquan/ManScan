@@ -183,7 +183,7 @@ func buildScanStartedCard(style string, event ScanStartedNotification, templateC
 	elements := []any{
 		map[string]any{"tag": "div", "text": plain("ฅ^•ﻌ•^ฅ  ManScan 安全巡逻中")},
 		map[string]any{"tag": "div", "text": plain("📋 扫描任务\n" + cardText(event.Name, 160))},
-		map[string]any{"tag": "div", "fields": []any{field("👤 发起人", cardText(event.Initiator, 100)), field("🎯 目标数量", strconv.Itoa(event.TargetCount)), field("🧩 模版数量", cardText(templateCount, 300)), field("🖥 当前系统 IP", cardText(systemIPs, 500))}},
+		map[string]any{"tag": "div", "fields": []any{field("👤 发起人", cardText(event.Initiator, 100)), field("🎯 目标数量", strconv.Itoa(event.TargetCount)), field("🧩 模版数量", cardText(templateCount, 300)), field("🖥 当前系统 IP", cardText(systemIPs, 500)), field("🌍 出口 IP", cardText(event.ExitIP, 100))}},
 		map[string]any{"tag": "hr"},
 		map[string]any{"tag": "div", "text": plain("📝 扫描简介\n" + cardText(event.Description, 1200))},
 		map[string]any{"tag": "div", "text": plain("🌐 扫描 UA\n" + cardText(event.UserAgent, 700))},
