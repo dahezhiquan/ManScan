@@ -204,8 +204,9 @@ func (r *assetHostRepository) withAssetHostListStats(db *gorm.DB) *gorm.DB {
 				SUM(CASE WHEN LOWER(COALESCE(severity, '')) = 'low' THEN 1 ELSE 0 END) AS low_count
 			FROM manscan_vulnerabilities
 			WHERE asset_host IS NOT NULL AND asset_host <> ''
+				AND LOWER(COALESCE(status, '')) NOT IN ?
 			GROUP BY asset_host
-		) AS v ON v.asset_host = h.ip_address`).
+		) AS v ON v.asset_host = h.ip_address`, excludedAssetVulnerabilityStatuses).
 		Joins("LEFT JOIN (SELECT ip_address, COUNT(DISTINCT port_number) AS port_count FROM manscan_asset_host_port WHERE ip_address <> '' AND is_alive = ? GROUP BY ip_address) AS p ON p.ip_address = h.ip_address", true)
 }
 

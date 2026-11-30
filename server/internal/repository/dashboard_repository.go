@@ -64,7 +64,7 @@ func (repo *dashboardRepository) findAssetRiskCounts(ctx context.Context, table,
 		Select(vulnerabilityColumn+` AS asset_key, MAX(CASE LOWER(COALESCE(severity, ''))
 			WHEN 'critical' THEN 5 WHEN 'high' THEN 4 WHEN 'medium' THEN 3 WHEN 'low' THEN 2 ELSE 1 END) AS risk_rank`).
 		Where(vulnerabilityColumn+" IS NOT NULL AND "+vulnerabilityColumn+" <> ''").
-		Where("LOWER(COALESCE(status, '')) NOT IN ?", excludedAssetVulnerabilityStatuses).
+		Where("LOWER(COALESCE(status, '')) NOT IN ?", []string{"fixed", "false_positive", "ignored"}).
 		Group(vulnerabilityColumn)
 	var counts entity.DashboardAssetRiskCount
 	err := repo.db.WithContext(ctx).Table(table+" AS a").

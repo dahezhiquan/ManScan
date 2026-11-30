@@ -346,9 +346,9 @@ func TestAssetHostRepositoryDetailReturnsPortsAndFilteredVulnerabilityStats(t *t
 	if detail.IPAddress != host || detail.Region == nil || *detail.Region != region || detail.Owner == nil || *detail.Owner != owner {
 		t.Fatalf("detail host = %+v, want saved host metadata", detail.AssetHost)
 	}
-	if detail.VulnerabilityCount != 2 || detail.HighCount != 1 || detail.CriticalCount != 0 || detail.MediumCount != 0 || detail.LowCount != 0 {
+	if detail.VulnerabilityCount != 3 || detail.HighCount != 1 || detail.CriticalCount != 0 || detail.MediumCount != 0 || detail.LowCount != 1 {
 		t.Fatalf(
-			"detail vuln counts = vulnerability:%d critical:%d high:%d medium:%d low:%d, want filtered vulnerability:2 critical:0 high:1 medium:0 low:0",
+			"detail vuln counts = vulnerability:%d critical:%d high:%d medium:%d low:%d, want filtered vulnerability:3 critical:0 high:1 medium:0 low:1",
 			detail.VulnerabilityCount,
 			detail.CriticalCount,
 			detail.HighCount,

@@ -101,7 +101,7 @@ curl -H 'Authorization: Bearer <access_token>' \
 
 - 字段说明：`hosts` 表示 `manscan_asset_host` 中的资产数量，`domains` 表示 `manscan_asset_domain` 中的资产数量，均包含当前不存活的资产。每个资产只归入一个等级。
 - 关联口径：主机按 `manscan_vulnerabilities.asset_host = manscan_asset_host.ip_address` 关联；域名按 `manscan_vulnerabilities.asset_endpoint = manscan_asset_domain.domain` 关联，保留资产端点中的端口，不做域名截断。未登记到对应资产表的漏洞不会增加资产数量。
-- 风险口径：排除 `fixed`、`false_positive`、`ignored` 状态，以剩余漏洞的最高等级按 `critical > high > medium > low` 分类，与资产详情的有效漏洞口径一致。
+- 风险口径：排除 `fixed`、`false_positive`、`ignored` 状态，以剩余漏洞的最高等级按 `critical > high > medium > low` 分类；此处仍排除 `ignored`，与资产列表和详情仅排除 `fixed`、`false_positive` 的口径不同。
 - 无风险口径：`no_risk` 表示不存在有效漏洞的资产（包括仅关联已修复、误报、忽略漏洞的资产）。额外返回 `unknown`：有有效漏洞但其等级全部为 `info`、`unknown` 或其他未识别值的资产，避免错误归为无风险。六项之和等于对应资产表的记录总数。
 - 错误码：`40101` / HTTP 401 表示未登录或令牌无效；`50301` / HTTP 503 表示任一聚合查询失败或超时，`data=null`，不返回部分结果。
 - 使用示例：
@@ -135,7 +135,7 @@ curl -H 'Authorization: Bearer <access_token>' \
 ```
 
 - 字段说明：`top_vulnerabilities` 表示主机 IP 与漏洞数量，`top_ports` 表示主机 IP 与存活端口数字数量。只返回存在对应记录且登记在 `manscan_asset_host` 中的主机，不补零，不要求主机本身 `is_alive=1`。
-- 漏洞数量口径：按 `asset_host` 关联 IP，统计所有状态的漏洞记录，与主机资产列表的漏洞总数口径一致；不会将仅有域名端点、没有主机 IP 关联的漏洞猜测分配给主机。
+- 漏洞数量口径：按 `asset_host` 关联 IP，统计所有状态的漏洞记录（与主机资产列表排除已修复、误报的口径不同）；不会将仅有域名端点、没有主机 IP 关联的漏洞猜测分配给主机。
 - 端口数量口径：按 `ip_address` 关联 IP，仅统计 `is_alive=1` 的记录；同一主机的相同 `port_number` 只计 1 个，不区分协议和服务名，与主机资产列表的 `port_count` 口径一致。
 - 排序：数量降序；数量相同按 IP 字符串升序。少于 10 项时返回实际条数，无数据返回 `[]`。
 - 错误码：`40101` / HTTP 401 表示未登录或令牌无效；`50301` / HTTP 503 表示任一查询失败或超时，`data=null`。
@@ -2356,11 +2356,12 @@ curl -X DELETE "http://127.0.0.1:8686/api/v1/asset-config-centers/1" \
   - `first_alive_at` 记录首次探测存活的同步时间，已有值不覆盖；`last_alive_at` 记录最近一次探测存活的扫描前同步时间。探测不存活时保留两个时间字段的原值。
   - `request`、`response` 分别表示该域名资产最近一次探测保存的请求与响应原文；没有记录时返回空字符串。
   - `has_form`、`has_upload`、`has_admin`、`has_uc_login`、`has_baidu_login` 为可空布尔值；数据库值为 `NULL` 时接口返回 `null`，`false` 表示已确认不存在。
-  - `vulnerability_count` 表示漏洞表中 `asset_endpoint` 等于当前域名资产 `domain` 的记录数量。
-  - `critical_count`、`high_count`、`medium_count`、`low_count` 表示上述关联漏洞中各严重等级的数量，按漏洞表 `severity` 字段统计。
+  - `vulnerability_count` 表示漏洞表中 `asset_endpoint` 等于当前域名资产 `domain` 且状态不是 `fixed`（已修复）、`false_positive`（误报）的记录数量；`ignored`（忽略）仍计入。
+  - `critical_count`、`high_count`、`medium_count`、`low_count` 表示上述关联漏洞中各严重等级的数量，按漏洞表 `severity` 字段统计。漏洞数量、各级数量和风险等级均使用同一状态过滤口径，状态匹配不区分大小写。
   - `risk_level` 表示当前资产的最高风险等级，按 `critical > high > medium > low` 取值；存在漏洞但没有可识别等级时返回 `unknown`，没有漏洞时返回 `info`。
   - `component_count` 表示域名组件表中 `domain` 等于当前域名资产 `domain` 且 `is_alive = true` 的组件数量。
   - 组件在扫描前被动指纹识别或后续指纹结果写入时更新 `last_found_at`；`first_found_at` 仅在首次发现时设置。单个目标完成主动指纹识别或自动模板映射的指纹识别后，立即将该地址本次未识别到的旧组件设为 `is_alive=false`，不改动其发现时间；未启用这两类识别时不执行旧组件失活检查。任务成功结束时不再重复同步组件或改写 `last_found_at`。
+  - `has_vulnerability`、`risk_level` 筛选及资产导出沿用上述状态过滤口径。
   - `title`、`region` 为模糊筛选；`risk_level=high` 仅返回最高风险等级为高危的资产，存在严重漏洞的资产会归入 `critical`。
   - 列表默认按最近存活时间和 ID 倒序排序。
   - 当前后端表结构没有 `organization`、`scan_task`、`business_system` 字段，因此这些前端筛选项不会作为服务端查询条件。
@@ -2468,7 +2469,7 @@ curl -H "Authorization: Bearer YOUR_ACCESS_TOKEN" -o domain-assets.xlsx "http://
   - product 优先读取扫描结果 `info.metadata.product`；该字段缺失或为空字符串时，使用模板详情中解析自 `metadata.product` 的 Product。非字符串、多值或无法匹配的 product 不用于多组件版本归属。更新服务后需再次扫描才能补充版本，历史空版本不会自动回填。
   - SSH 指纹的 `service_assets[].app_version` 包含软件名称和版本，例如 `OpenSSH 7.4`、`WeOnlyDo 2.4.3`。
   - `title_histories` 来自 `manscan_asset_domain_title_history`，按当前域名精确匹配 `domain` 字段。
-  - `vulnerability_count` 表示漏洞表中 `asset_endpoint` 等于当前域名资产 `domain` 的记录数量，但不统计 `status` 为 `fixed`、`false_positive`、`ignored` 的漏洞。
+  - `vulnerability_count` 表示漏洞表中 `asset_endpoint` 等于当前域名资产 `domain` 的记录数量，但不统计 `status` 为 `fixed`（已修复）、`false_positive`（误报）的漏洞；`ignored`（忽略）仍计入，与列表口径一致。
   - `risk_level` 表示过滤上述状态后的最高风险等级，按 `critical > high > medium > low` 取值；存在漏洞但没有可识别等级时返回 `unknown`，没有漏洞时返回 `info`。
   - 组件数组默认按 `is_alive`、`last_found_at` 和 ID 倒序排序；标题历史数组默认按 `is_alive`、`latest_title_alive_at` 和 ID 倒序排序。
   - 主表中的可空字符串字段没有记录时返回空字符串；可空时间和状态码没有记录时返回 `null`。
@@ -2591,10 +2592,11 @@ curl -X PATCH "http://127.0.0.1:8686/api/v1/domain-assets/manual-note" \
 ```
 
 - 说明：
-  - `vulnerability_count` 表示漏洞表中 `asset_host` 等于当前主机 `ip_address` 的记录数量。
-  - `critical_count`、`high_count`、`medium_count`、`low_count` 表示上述关联漏洞中各严重等级的数量，按漏洞表 `severity` 字段统计。
+  - `vulnerability_count` 表示漏洞表中 `asset_host` 等于当前主机 `ip_address` 且状态不是 `fixed`（已修复）、`false_positive`（误报）的记录数量；`ignored`（忽略）仍计入。
+  - `critical_count`、`high_count`、`medium_count`、`low_count` 表示上述关联漏洞中各严重等级的数量，按漏洞表 `severity` 字段统计。漏洞数量、各级数量和风险等级均使用同一状态过滤口径，状态匹配不区分大小写。
   - `risk_level` 表示当前资产的最高风险等级，计算方式暂时与域名资产一致：按 `critical > high > medium > low` 取值；存在漏洞但没有可识别等级时返回 `unknown`，没有漏洞时返回 `info`。
   - `port_count` 表示主机端口表中 `ip_address` 等于当前主机 `ip_address` 且 `is_alive = true` 的不同 `port_number` 数量；同一端口数字的多个协议或服务名只计 1 个。
+  - `has_vulnerability`、`risk_level` 筛选及资产导出沿用上述状态过滤口径。
   - `os_type`、`region` 为模糊筛选；`risk_level=high` 仅返回最高风险等级为高危的资产，存在严重漏洞的资产会归入 `critical`。
   - 列表默认按最近存活时间和 ID 倒序排序。
 
@@ -2692,7 +2694,7 @@ curl -H "Authorization: Bearer YOUR_ACCESS_TOKEN" -o host-assets.xlsx "http://12
   - 指纹版本优先采用 `组件名:版本` 的显式归属，不会被后续的纯版本覆盖。只有一个组件时，合法的纯版本或 `version:版本` 按原有规则写入该组件；多个组件时，优先读取扫描结果 `info.metadata.product`，该字段缺失或为空字符串时使用模板详情中解析自 `metadata.product` 的 Product。product 必须为单一字符串，去除首尾空白并忽略大小写后与已有组件精确匹配，才能将合法的纯版本、通用版本字段或可规范化的版本横幅定向写入该组件；不推断别名、不新增组件、不复制版本给其他标签。同一结果包含多个不同的待归属版本时不通过 product 推断。提取器名称 `version` 不代表产品归属。
   - 例如命中 `apache`、`zookeeper` 两个组件，`metadata.product: zookeeper` 且提取结果为 `3.6.0` 时，仅 `zookeeper` 的 `app_version` 为 `3.6.0`。新建记录没有可归属版本时数据库保存 `NULL`、接口返回空字符串；再次扫描未取得版本时不覆盖原有已知版本。更新服务后需再次扫描才能补充版本，历史空版本不会自动回填。
   - `ports[].is_high_risk_port` 为可空布尔值；数据库值为 `NULL` 时接口返回 `null`，`false` 表示已确认非高危端口。
-  - `vulnerability_count` 表示漏洞表中 `asset_host` 等于当前主机 `ip_address` 的记录数量，但不统计 `status` 为 `fixed`、`false_positive`、`ignored` 的漏洞。
+  - `vulnerability_count` 表示漏洞表中 `asset_host` 等于当前主机 `ip_address` 的记录数量，但不统计 `status` 为 `fixed`（已修复）、`false_positive`（误报）的漏洞；`ignored`（忽略）仍计入，与列表口径一致。
   - `risk_level` 表示过滤上述状态后的最高风险等级，按 `critical > high > medium > low` 取值；存在漏洞但没有可识别等级时返回 `unknown`，没有漏洞时返回 `info`。
   - 端口数组默认按 `is_alive` 倒序、`port_number` 升序和 ID 升序排序。
   - 主表和端口表中的可空字符串字段没有记录时返回空字符串；可空时间没有记录时返回 `null`。

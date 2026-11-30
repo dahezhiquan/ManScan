@@ -491,9 +491,9 @@ func TestAssetDomainRepositoryDetailReturnsRelatedAssetsAndTitleHistories(t *tes
 	if detail.Domain != "app.example.com:443" || detail.Owner == nil || *detail.Owner != owner || detail.HasForm == nil || !*detail.HasForm || detail.HasUpload == nil || !*detail.HasUpload {
 		t.Fatalf("detail domain = %+v, want saved domain fields", detail.AssetDomain)
 	}
-	if detail.VulnerabilityCount != 2 || detail.CriticalCount != 1 || detail.HighCount != 0 || detail.MediumCount != 0 || detail.LowCount != 0 {
+	if detail.VulnerabilityCount != 3 || detail.CriticalCount != 1 || detail.HighCount != 0 || detail.MediumCount != 0 || detail.LowCount != 1 {
 		t.Fatalf(
-			"detail vuln counts = vulnerability:%d critical:%d high:%d medium:%d low:%d, want filtered vulnerability:2 critical:1 high:0 medium:0 low:0",
+			"detail vuln counts = vulnerability:%d critical:%d high:%d medium:%d low:%d, want filtered vulnerability:3 critical:1 high:0 medium:0 low:1",
 			detail.VulnerabilityCount,
 			detail.CriticalCount,
 			detail.HighCount,

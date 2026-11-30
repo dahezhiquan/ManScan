@@ -84,7 +84,7 @@ type assetDomainVulnerabilityStats struct {
 	LowCount           int
 }
 
-var excludedAssetVulnerabilityStatuses = []string{"fixed", "false_positive", "ignored"}
+var excludedAssetVulnerabilityStatuses = []string{"fixed", "false_positive"}
 
 func NewAssetDomainRepository(db *gorm.DB) AssetDomainRepository {
 	return &assetDomainRepository{db: db}
@@ -360,8 +360,9 @@ func (r *assetDomainRepository) withAssetDomainListStats(db *gorm.DB) *gorm.DB {
 				SUM(CASE WHEN LOWER(COALESCE(severity, '')) = 'low' THEN 1 ELSE 0 END) AS low_count
 			FROM manscan_vulnerabilities
 			WHERE asset_endpoint IS NOT NULL AND asset_endpoint <> ''
+				AND LOWER(COALESCE(status, '')) NOT IN ?
 			GROUP BY asset_endpoint
-		) AS v ON v.asset_endpoint = a.domain`).
+		) AS v ON v.asset_endpoint = a.domain`, excludedAssetVulnerabilityStatuses).
 		Joins("LEFT JOIN (SELECT domain, COUNT(*) AS component_count FROM manscan_asset_domain_service_assets WHERE domain <> '' AND is_alive = ? GROUP BY domain) AS c ON c.domain = a.domain", true)
 }
 
