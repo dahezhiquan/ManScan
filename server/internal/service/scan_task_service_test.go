@@ -25,16 +25,16 @@ func TestCollectTargetsNormalizesTrailingSlash(t *testing.T) {
 
 	targets := collectTargets(
 		[]string{
-			" http://10.107.71.65:8889/ ",
-			"http://10.107.71.65:8889",
+			" http://10.10.11.65:8889/ ",
+			"http://10.10.11.65:8889",
 			"https://example.com/api/",
 			"demo.example.com/",
 		},
-		"http://10.107.71.65:8889/\nhttps://example.com/api/\n\n",
+		"http://10.10.11.65:8889/\nhttps://example.com/api/\n\n",
 	)
 
 	expected := []string{
-		"http://10.107.71.65:8889",
+		"http://10.10.11.65:8889",
 		"https://example.com/api",
 		"demo.example.com",
 	}

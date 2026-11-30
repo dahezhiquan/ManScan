@@ -273,13 +273,13 @@ func TestCanonicalAssetDomainFromURL(t *testing.T) {
 		},
 		{
 			name: "ip with explicit port",
-			url:  "http://10.107.71.65:8889/",
-			want: "10.107.71.65:8889",
+			url:  "http://10.10.11.65:8889/",
+			want: "10.10.11.65:8889",
 		},
 		{
 			name: "ip with default https port",
-			url:  "https://10.107.71.65/",
-			want: "10.107.71.65:443",
+			url:  "https://10.10.11.65/",
+			want: "10.10.11.65:443",
 		},
 		{
 			name: "invalid port",
@@ -584,7 +584,7 @@ func TestAssetDomainRegion(t *testing.T) {
 	}{
 		{
 			name:   "ip in network",
-			domain: "10.107.71.65:8889",
+			domain: "10.10.11.65:8889",
 			want:   "生产内网",
 		},
 		{
@@ -640,7 +640,7 @@ func TestSyncAliveAssetDomainsBeforeScanDoesNotSyncRawIPTargetsToAssetHosts(t *t
 
 	domainRepo := &assetDomainRepositoryStub{
 		networkItems: []repository.AssetDomainNetworkItem{
-			{ItemName: "10.72.160.0/24", SmallCategory: "生产内网"},
+			{ItemName: "10.0.100.0/24", SmallCategory: "生产内网"},
 		},
 	}
 	hostRepo := &assetHostRepositoryStub{}
@@ -652,8 +652,8 @@ func TestSyncAliveAssetDomainsBeforeScanDoesNotSyncRawIPTargetsToAssetHosts(t *t
 	if err := svc.syncAliveAssetDomainsBeforeScan(context.Background(), dto.CreateScanTaskRequest{
 		DisableHTTPProbe: true,
 	}, []string{
-		"10.72.160.123:8660,mysql",
-		"10.72.160.153:8670,redis",
+		"10.0.100.123:8660,mysql",
+		"10.0.100.153:8670,redis",
 		"example.com:443",
 	}, nil, "", "", nil, nil); err != nil {
 		t.Fatalf("syncAliveAssetDomainsBeforeScan() error = %v", err)
@@ -672,7 +672,7 @@ func TestSyncAliveAssetDomainsBeforeScanDoesNotSyncUnprobedIPTargetsToAssetHostP
 
 	domainRepo := &assetDomainRepositoryStub{
 		networkItems: []repository.AssetDomainNetworkItem{
-			{ItemName: "10.72.160.0/24", SmallCategory: "生产内网"},
+			{ItemName: "10.0.100.0/24", SmallCategory: "生产内网"},
 		},
 	}
 	hostPortRepo := &assetHostPortRepositoryStub{}
@@ -684,7 +684,7 @@ func TestSyncAliveAssetDomainsBeforeScanDoesNotSyncUnprobedIPTargetsToAssetHostP
 	if err := svc.syncAliveAssetDomainsBeforeScan(context.Background(), dto.CreateScanTaskRequest{
 		DisableHTTPProbe: true,
 	}, []string{
-		"10.72.160.153:9999,redis",
+		"10.0.100.153:9999,redis",
 	}, nil, "", "", nil, nil); err != nil {
 		t.Fatalf("syncAliveAssetDomainsBeforeScan() error = %v", err)
 	}
@@ -707,11 +707,11 @@ func TestSyncAssetServiceAssetsRoutesIPEndpointsToHostPorts(t *testing.T) {
 	}
 
 	if err := svc.syncAssetServiceAssets(context.Background(), []repository.AssetDomainServiceAssetObservation{{
-		Domain:     "10.72.160.153:8664",
+		Domain:     "10.0.100.153:8664",
 		AppName:    "redis",
 		AppVersion: "7.2.1",
-	}}, []string{"10.72.160.153:8664"}, buildAssetDomainNetworkRegions([]repository.AssetDomainNetworkItem{
-		{ItemName: "10.72.160.0/24", SmallCategory: "生产内网"},
+	}}, []string{"10.0.100.153:8664"}, buildAssetDomainNetworkRegions([]repository.AssetDomainNetworkItem{
+		{ItemName: "10.0.100.0/24", SmallCategory: "生产内网"},
 	}), nil, time.Date(2026, 10, 9, 10, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatalf("syncAssetServiceAssets() error = %v", err)
 	}
@@ -723,14 +723,14 @@ func TestSyncAssetServiceAssetsRoutesIPEndpointsToHostPorts(t *testing.T) {
 		t.Fatalf("host syncs = %+v, want one fingerprint-backed IP host", hostRepo.observationValues)
 	}
 	host := hostRepo.observationValues[0][0]
-	if host.IPAddress != "10.72.160.153" || host.Region != "生产内网" || !host.IsAlive {
+	if host.IPAddress != "10.0.100.153" || host.Region != "生产内网" || !host.IsAlive {
 		t.Fatalf("host observation = %+v, want fingerprint-backed alive host", host)
 	}
 	if len(hostPortRepo.observationValues) != 1 || len(hostPortRepo.observationValues[0]) != 1 {
 		t.Fatalf("host port syncs = %+v, want one IP endpoint observation", hostPortRepo.observationValues)
 	}
 	got := hostPortRepo.observationValues[0][0]
-	if got.IPAddress != "10.72.160.153" || got.PortProtocol != "tcp" || got.PortNumber != 8664 || got.ServiceName != "redis" || got.AppName != "redis" || got.AppVersion != "7.2.1" || got.Region != "生产内网" {
+	if got.IPAddress != "10.0.100.153" || got.PortProtocol != "tcp" || got.PortNumber != 8664 || got.ServiceName != "redis" || got.AppName != "redis" || got.AppVersion != "7.2.1" || got.Region != "生产内网" {
 		t.Fatalf("host port observation = %+v, want redis endpoint with version", got)
 	}
 }
@@ -741,8 +741,8 @@ func TestSyncAssetServiceAssetsKeepsMultipleFingerprintsOnSameIPPort(t *testing.
 	hostPortRepo := &assetHostPortRepositoryStub{}
 	svc := &scanTaskService{assetHostPortRepository: hostPortRepo}
 	if err := svc.syncAssetServiceAssets(context.Background(), []repository.AssetDomainServiceAssetObservation{
-		{Domain: "10.72.160.153:8080", AppName: "nginx"},
-		{Domain: "10.72.160.153:8080", AppName: "tomcat"},
+		{Domain: "10.0.100.153:8080", AppName: "nginx"},
+		{Domain: "10.0.100.153:8080", AppName: "tomcat"},
 	}, nil, nil, nil, time.Date(2026, 11, 5, 10, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatalf("syncAssetServiceAssets() error = %v", err)
 	}
@@ -770,11 +770,11 @@ func TestSyncAssetServiceAssetsKeepsHTTPServiceForHTTPProbedIPEndpoint(t *testin
 		{ItemName: "10.0.0.0/8", SmallCategory: "生产内网"},
 	})
 	if err := svc.syncAssetServiceAssets(context.Background(), []repository.AssetDomainServiceAssetObservation{{
-		Domain:     "10.107.71.65:8889",
+		Domain:     "10.10.11.65:8889",
 		AppName:    "nginx",
 		AppVersion: "1.24.0",
-	}}, []string{"10.107.71.65:8889"}, networkRegions, []repository.AssetDomainObservation{{
-		Domain: "10.107.71.65:8889",
+	}}, []string{"10.10.11.65:8889"}, networkRegions, []repository.AssetDomainObservation{{
+		Domain: "10.10.11.65:8889",
 	}}, time.Date(2026, 10, 9, 10, 0, 0, 0, time.UTC)); err != nil {
 		t.Fatalf("syncAssetServiceAssets() error = %v", err)
 	}
@@ -783,13 +783,13 @@ func TestSyncAssetServiceAssetsKeepsHTTPServiceForHTTPProbedIPEndpoint(t *testin
 		t.Fatalf("domain service asset syncs = %+v, want one HTTP IP endpoint component", domainRepo.syncServiceAssetObservations)
 	}
 	domainAsset := domainRepo.syncServiceAssetObservations[0][0]
-	if domainAsset.Domain != "10.107.71.65:8889" || domainAsset.AppName != "nginx" || domainAsset.AppVersion != "1.24.0" {
+	if domainAsset.Domain != "10.10.11.65:8889" || domainAsset.AppName != "nginx" || domainAsset.AppVersion != "1.24.0" {
 		t.Fatalf("domain service asset = %+v, want nginx component for HTTP IP endpoint", domainAsset)
 	}
 	if len(domainRepo.syncServiceAssetCheckedDomains) != 1 {
 		t.Fatalf("domain service checked domain calls = %+v, want one call", domainRepo.syncServiceAssetCheckedDomains)
 	}
-	if got := domainRepo.syncServiceAssetCheckedDomains[0]; len(got) != 1 || got[0] != "10.107.71.65:8889" {
+	if got := domainRepo.syncServiceAssetCheckedDomains[0]; len(got) != 1 || got[0] != "10.10.11.65:8889" {
 		t.Fatalf("domain service checked domains = %v, want HTTP IP endpoint checked domain", got)
 	}
 	if len(hostPortRepo.observationValues) != 1 || len(hostPortRepo.observationValues[0]) != 1 {
@@ -799,7 +799,7 @@ func TestSyncAssetServiceAssetsKeepsHTTPServiceForHTTPProbedIPEndpoint(t *testin
 		t.Fatalf("host syncs = %+v, want one HTTP fingerprint-backed IP host", hostRepo.observationValues)
 	}
 	got := hostPortRepo.observationValues[0][0]
-	if got.IPAddress != "10.107.71.65" || got.PortProtocol != "tcp" || got.PortNumber != 8889 || got.ServiceName != "http" || got.AppName != "http" || got.AppVersion != "" || got.Region != "生产内网" {
+	if got.IPAddress != "10.10.11.65" || got.PortProtocol != "tcp" || got.PortNumber != 8889 || got.ServiceName != "http" || got.AppName != "http" || got.AppVersion != "" || got.Region != "生产内网" {
 		t.Fatalf("host port observation = %+v, want HTTP service/app for probed HTTP endpoint", got)
 	}
 }
@@ -810,16 +810,16 @@ func TestBuildAssetHostPortObservationsFromDomainObservationsSkipsDomainEndpoint
 	observations := buildAssetHostPortObservationsFromDomainObservations(context.Background(), []repository.AssetDomainObservation{
 		{Domain: "localhost:8080"},
 		{Domain: "https://example.com"},
-		{Domain: "10.72.160.153:8664"},
+		{Domain: "10.0.100.153:8664"},
 	}, buildAssetDomainNetworkRegions([]repository.AssetDomainNetworkItem{
-		{ItemName: "10.72.160.0/24", SmallCategory: "生产内网"},
+		{ItemName: "10.0.100.0/24", SmallCategory: "生产内网"},
 	}))
 
 	if len(observations) != 1 {
 		t.Fatalf("observations = %+v, want only one IP endpoint observation", observations)
 	}
 	got := observations[0]
-	if got.IPAddress != "10.72.160.153" || got.PortNumber != 8664 || got.ServiceName != "http" || got.AppName != "http" || !got.IsAlive {
+	if got.IPAddress != "10.0.100.153" || got.PortNumber != 8664 || got.ServiceName != "http" || got.AppName != "http" || !got.IsAlive {
 		t.Fatalf("observation = %+v, want alive HTTP host port for explicit IP endpoint", got)
 	}
 	if got.Region != "生产内网" {
@@ -838,9 +838,9 @@ func TestSyncAliveAssetHostPortsFromDomainObservationsCreatesHostWithoutFingerpr
 	}
 
 	if err := svc.syncAliveAssetHostPortsFromDomainObservations(context.Background(), []repository.AssetDomainObservation{{
-		Domain: "172.30.111.215:8899",
+		Domain: "172.16.111.215:8899",
 	}}, buildAssetDomainNetworkRegions([]repository.AssetDomainNetworkItem{{
-		ItemName:      "172.30.0.0/16",
+		ItemName:      "172.16.0.0/16",
 		SmallCategory: "办公网-软件园办公区",
 	}}), nil); err != nil {
 		t.Fatalf("syncAliveAssetHostPortsFromDomainObservations() error = %v", err)
@@ -850,7 +850,7 @@ func TestSyncAliveAssetHostPortsFromDomainObservationsCreatesHostWithoutFingerpr
 		t.Fatalf("host syncs = %+v, want one alive host", hostRepo.observationValues)
 	}
 	host := hostRepo.observationValues[0][0]
-	if host.IPAddress != "172.30.111.215" || host.Region != "办公网-软件园办公区" || !host.IsAlive {
+	if host.IPAddress != "172.16.111.215" || host.Region != "办公网-软件园办公区" || !host.IsAlive {
 		t.Fatalf("host observation = %+v, want alive host from probe-only evidence", host)
 	}
 	if len(hostPortRepo.observationValues) != 1 || len(hostPortRepo.observationValues[0]) != 1 {
@@ -899,23 +899,23 @@ func TestBuildInactiveAssetHostHTTPPortObservationsUsesInactiveIPDomains(t *test
 	t.Parallel()
 
 	observations := buildInactiveAssetHostHTTPPortObservations([]string{
-		"10.72.160.153:80",
+		"10.0.100.153:80",
 		"app.example.com:80",
-		"10.72.160.156",
-		"10.72.160.157:70000",
-		"10.72.160.158:8080",
-		"http://10.72.160.158:8080",
+		"10.0.100.156",
+		"10.0.100.157:70000",
+		"10.0.100.158:8080",
+		"http://10.0.100.158:8080",
 	}, []repository.AssetDomainObservation{{
-		Domain: "10.72.160.158:8080",
+		Domain: "10.0.100.158:8080",
 	}}, buildAssetDomainNetworkRegions([]repository.AssetDomainNetworkItem{
-		{ItemName: "10.72.160.0/24", SmallCategory: "生产内网"},
+		{ItemName: "10.0.100.0/24", SmallCategory: "生产内网"},
 	}))
 
 	if len(observations) != 1 {
 		t.Fatalf("observations = %+v, want one inactive http port", observations)
 	}
 	got := observations[0]
-	if got.IPAddress != "10.72.160.153" || got.PortProtocol != "tcp" || got.PortNumber != 80 || got.ServiceName != "http" || got.AppName != "http" || got.IsAlive {
+	if got.IPAddress != "10.0.100.153" || got.PortProtocol != "tcp" || got.PortNumber != 80 || got.ServiceName != "http" || got.AppName != "http" || got.IsAlive {
 		t.Fatalf("observation = %+v, want inactive http port for down IP domain", got)
 	}
 	if got.Region != "生产内网" {
@@ -1494,7 +1494,7 @@ func TestAssetDomainFingerprintResultInfersPortProtocolFromNetworkType(t *testin
 
 	observations, err := svc.buildAssetDomainServiceAssetsFromPayload(context.Background(), map[string]interface{}{
 		"template-id":  "redis-detect",
-		"matched-at":   "10.72.160.153:6379",
+		"matched-at":   "10.0.100.153:6379",
 		"type":         "network",
 		"matcher-name": "redis",
 		"info": map[string]interface{}{
@@ -1532,7 +1532,7 @@ func TestAssetDomainFingerprintResultInfersPortProtocolFromTags(t *testing.T) {
 
 	observations, err := svc.buildAssetDomainServiceAssetsFromPayload(context.Background(), map[string]interface{}{
 		"template-id": "dcerpc-detect",
-		"matched-at":  "172.30.19.92:135",
+		"matched-at":  "172.16.19.92:135",
 		"type":        "javascript",
 		"info": map[string]interface{}{
 			"name": "DCE/RPC protocol detection",
@@ -1718,7 +1718,7 @@ func TestAssetDomainFingerprintSSHVersionKeepsSoftwareName(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			payload := map[string]interface{}{
 				"template-id": "ssh-server-enumeration",
-				"matched-at":  "172.30.72.230:22",
+				"matched-at":  "172.16.72.230:22",
 				"type":        "javascript",
 				"info": map[string]interface{}{
 					"name": "SSH 服务识别（指纹识别）",
@@ -1773,8 +1773,8 @@ func TestAssetDomainFingerprintVersionKeepsZooKeeperBuildVersion(t *testing.T) {
 
 	observations, err := svc.buildAssetDomainServiceAssetsFromPayload(context.Background(), map[string]interface{}{
 		"template-id":       "zookeeper-detect",
-		"matched-at":        "10.32.162.81:8181",
-		"host":              "10.32.162.81",
+		"matched-at":        "10.0.102.81:8181",
+		"host":              "10.0.102.81",
 		"port":              "8181",
 		"extracted-results": []interface{}{"3.4.14-4c25d480e66aadd371de8bd2fd8da255ac140bcf, built on 03/06/2019 16:18 GMT"},
 		"info": map[string]interface{}{
@@ -1808,8 +1808,8 @@ func TestAssetDomainFingerprintJSONVersionFieldUsesDetectedComponent(t *testing.
 
 	observations, err := svc.buildAssetDomainServiceAssetsFromPayload(context.Background(), map[string]interface{}{
 		"template-id":       "nacos-version",
-		"matched-at":        "http://10.72.140.179:8848/nacos/v1/console/server/state?accessToken=&username=",
-		"host":              "10.72.140.179",
+		"matched-at":        "http://10.0.101.179:8848/nacos/v1/console/server/state?accessToken=&username=",
+		"host":              "10.0.101.179",
 		"port":              "8848",
 		"extracted-results": []interface{}{`"version":"2.1.0-BETA"`},
 		"info": map[string]interface{}{
@@ -1823,7 +1823,7 @@ func TestAssetDomainFingerprintJSONVersionFieldUsesDetectedComponent(t *testing.
 	if len(observations) != 1 {
 		t.Fatalf("observations = %+v, want one nacos component", observations)
 	}
-	if observations[0].Domain != "10.72.140.179:8848" || observations[0].AppName != "nacos" || observations[0].AppVersion != "2.1.0-BETA" {
+	if observations[0].Domain != "10.0.101.179:8848" || observations[0].AppName != "nacos" || observations[0].AppVersion != "2.1.0-BETA" {
 		t.Fatalf("observation = %+v, want nacos 2.1.0-BETA", observations[0])
 	}
 }
@@ -2036,7 +2036,7 @@ func TestStreamAssetDomainFingerprintTemplateStatsRecordsExcludedTarget(t *testi
 	}
 	defer state.Close()
 
-	streamAssetDomainFingerprintTemplateStats(strings.NewReader("[INF] [禁扫跳过] 目标 \"10.107.70.175:22\" 命中规则 \"10.107.70.175\"\n"), state, nil)
+	streamAssetDomainFingerprintTemplateStats(strings.NewReader("[INF] [禁扫跳过] 目标 \"10.10.10.175:22\" 命中规则 \"10.10.10.175\"\n"), state, nil)
 	events := state.EventsSince(0, 10).Events
 	if len(events) != 1 || events[0].Type != "target_excluded" || events[0].Level != "info" {
 		t.Fatalf("events = %+v, want visible exclusion event", events)

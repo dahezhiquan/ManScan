@@ -145,7 +145,7 @@ func TestShouldHideFrontendLogEvent(t *testing.T) {
 			event: TaskLogEvent{
 				Level:   "error",
 				Type:    "scanner_error",
-				Message: "[CVE-2025-25256][tcp] 10.107.71.65:8889: tls: first record does not look like a TLS handshake",
+				Message: "[CVE-2025-25256][tcp] 10.10.11.65:8889: tls: first record does not look like a TLS handshake",
 			},
 			want: true,
 		},
@@ -188,7 +188,7 @@ func TestFilterFrontendLogEvents(t *testing.T) {
 	events := []TaskLogEvent{
 		{Seq: 1, Level: "info", Type: "task_started", Message: "扫描任务开始执行"},
 		{Seq: 2, Level: "warn", Type: "stderr", Message: "warning"},
-		{Seq: 3, Level: "error", Type: "scanner_error", Message: "[CVE-2025-25256][tcp] 10.107.71.65:8889: tls: first record does not look like a TLS handshake"},
+		{Seq: 3, Level: "error", Type: "scanner_error", Message: "[CVE-2025-25256][tcp] 10.10.11.65:8889: tls: first record does not look like a TLS handshake"},
 		{Seq: 4, Level: "error", Type: "task_failed", Message: "扫描任务执行失败"},
 	}
 
@@ -228,7 +228,7 @@ func TestBuildFrontendEventsBefore(t *testing.T) {
 
 	events := []TaskLogEvent{
 		{Seq: 1, Level: "info", Type: "task_created", Message: "扫描任务已创建，等待执行"},
-		{Seq: 2, Level: "error", Type: "scanner_error", Message: "[CVE-2025-25256][tcp] 10.107.71.65:8889: tls: first record does not look like a TLS handshake"},
+		{Seq: 2, Level: "error", Type: "scanner_error", Message: "[CVE-2025-25256][tcp] 10.10.11.65:8889: tls: first record does not look like a TLS handshake"},
 		{Seq: 3, Level: "info", Type: "task_started", Message: "扫描任务开始执行"},
 		{Seq: 4, Level: "warn", Type: "stderr", Message: "warning"},
 		{Seq: 5, Level: "info", Type: "task_finished", Message: "扫描任务执行完成"},
@@ -319,7 +319,7 @@ func TestReadFrontendLogEventsBeforeFromFile(t *testing.T) {
 	now := time.Now()
 	events := []TaskLogEvent{
 		{Seq: 1, Time: now, Level: "info", Type: "task_created", Message: "扫描任务已创建，等待执行"},
-		{Seq: 2, Time: now, Level: "error", Type: "scanner_error", Message: "[CVE-2025-25256][tcp] 10.107.71.65:8889: tls: first record does not look like a TLS handshake"},
+		{Seq: 2, Time: now, Level: "error", Type: "scanner_error", Message: "[CVE-2025-25256][tcp] 10.10.11.65:8889: tls: first record does not look like a TLS handshake"},
 		{Seq: 3, Time: now, Level: "info", Type: "task_started", Message: "扫描任务开始执行"},
 		{Seq: 4, Time: now, Level: "warn", Type: "stderr", Message: "warning"},
 		{Seq: 5, Time: now, Level: "info", Type: "process_started", Message: "扫描子进程已启动"},
@@ -543,14 +543,14 @@ func TestStreamCommandOutputRecordsExcludedTarget(t *testing.T) {
 	}
 	defer state.Close()
 
-	input := strings.NewReader("[INF] [禁扫跳过] 目标 \"10.107.70.175:22\" 命中规则 \"10.107.70.175\"\n[INF] Targets loaded for current scan: 0\n")
+	input := strings.NewReader("[INF] [禁扫跳过] 目标 \"10.10.10.175:22\" 命中规则 \"10.10.10.175\"\n[INF] Targets loaded for current scan: 0\n")
 	StreamCommandOutput(input, state, "stderr", false)
 
 	events := state.EventsSince(0, 10).Events
 	if len(events) != 1 {
 		t.Fatalf("events = %+v, want one exclusion event", events)
 	}
-	if events[0].Level != "info" || events[0].Type != "target_excluded" || events[0].Message != "[禁扫跳过] 目标 \"10.107.70.175:22\" 命中规则 \"10.107.70.175\"" {
+	if events[0].Level != "info" || events[0].Type != "target_excluded" || events[0].Message != "[禁扫跳过] 目标 \"10.10.10.175:22\" 命中规则 \"10.10.10.175\"" {
 		t.Fatalf("event = %+v, want visible target and matching rule", events[0])
 	}
 }
@@ -607,7 +607,7 @@ func TestFormatJSONResultMessage(t *testing.T) {
 	payload := map[string]interface{}{
 		"template-id":  "http-missing-security-headers",
 		"matcher-name": "strict-transport-security",
-		"matched-at":   "http://10.107.71.65:8889/",
+		"matched-at":   "http://10.10.11.65:8889/",
 		"info": map[string]interface{}{
 			"name":     "HTTP 安全响应头缺失",
 			"severity": "info",
@@ -615,7 +615,7 @@ func TestFormatJSONResultMessage(t *testing.T) {
 	}
 
 	got := FormatJSONResultMessage(payload)
-	want := "[HTTP 安全响应头缺失][info][strict-transport-security] 命中 http://10.107.71.65:8889/"
+	want := "[HTTP 安全响应头缺失][info][strict-transport-security] 命中 http://10.10.11.65:8889/"
 	if got != want {
 		t.Fatalf("FormatJSONResultMessage() = %q, want %q", got, want)
 	}
@@ -672,14 +672,14 @@ func TestFormatJSONResultMessageFallback(t *testing.T) {
 
 	payload := map[string]interface{}{
 		"template-id": "http-missing-security-headers",
-		"host":        "http://10.107.71.65:8889/",
+		"host":        "http://10.10.11.65:8889/",
 		"info": map[string]interface{}{
 			"severity": "medium",
 		},
 	}
 
 	got := FormatJSONResultMessage(payload)
-	want := "[http-missing-security-headers][medium] 命中 http://10.107.71.65:8889/"
+	want := "[http-missing-security-headers][medium] 命中 http://10.10.11.65:8889/"
 	if got != want {
 		t.Fatalf("FormatJSONResultMessageFallback() = %q, want %q", got, want)
 	}
@@ -695,7 +695,7 @@ func TestHandleJSONResultLineDeduplicatesRepeatedMatches(t *testing.T) {
 	}
 	defer state.Close()
 
-	line := `{"template-id":"http-missing-security-headers","matcher-name":"strict-transport-security","matched-at":"http://10.107.71.65:8889/","info":{"name":"HTTP 安全响应头缺失","severity":"medium"}}`
+	line := `{"template-id":"http-missing-security-headers","matcher-name":"strict-transport-security","matched-at":"http://10.10.11.65:8889/","info":{"name":"HTTP 安全响应头缺失","severity":"medium"}}`
 	if !HandleJSONResultLine(line, state) {
 		t.Fatalf("HandleJSONResultLine() = false, want true")
 	}
@@ -752,7 +752,7 @@ func TestHandleJSONResultLineCallsResultHandlerForNewMatchesOnly(t *testing.T) {
 			t.Fatalf("template-id = %v, want http-missing-security-headers", payload["template-id"])
 		}
 	}
-	line := `{"template-id":"http-missing-security-headers","matcher-name":"strict-transport-security","matched-at":"http://10.107.71.65:8889/","info":{"name":"HTTP 安全响应头缺失","severity":"medium"}}`
+	line := `{"template-id":"http-missing-security-headers","matcher-name":"strict-transport-security","matched-at":"http://10.10.11.65:8889/","info":{"name":"HTTP 安全响应头缺失","severity":"medium"}}`
 	if !HandleJSONResultLineWithResultHandler(line, state, handler) {
 		t.Fatalf("HandleJSONResultLineWithResultHandler() = false, want true")
 	}
@@ -778,7 +778,7 @@ func TestHandleJSONResultLineSkipsInfoSeverityVulnerabilities(t *testing.T) {
 	handler := func(payload map[string]interface{}) {
 		calls++
 	}
-	line := `{"template-id":"http-missing-security-headers","matcher-name":"strict-transport-security","matched-at":"http://10.107.71.65:8889/","info":{"name":"HTTP 安全响应头缺失","severity":"info","tags":["web"]}}`
+	line := `{"template-id":"http-missing-security-headers","matcher-name":"strict-transport-security","matched-at":"http://10.10.11.65:8889/","info":{"name":"HTTP 安全响应头缺失","severity":"info","tags":["web"]}}`
 	if !HandleJSONResultLineWithResultHandler(line, state, handler) {
 		t.Fatalf("HandleJSONResultLineWithResultHandler() = false, want true")
 	}
@@ -824,7 +824,7 @@ func TestHandleJSONResultLineSkipsMatcherStatusFailures(t *testing.T) {
 	handler := func(payload map[string]interface{}) {
 		calls++
 	}
-	line := `{"template-id":"http-missing-security-headers","matcher-name":"strict-transport-security","matched-at":"http://10.107.71.65:8889/","matcher-status":false,"info":{"name":"HTTP 安全响应头缺失","severity":"info"}}`
+	line := `{"template-id":"http-missing-security-headers","matcher-name":"strict-transport-security","matched-at":"http://10.10.11.65:8889/","matcher-status":false,"info":{"name":"HTTP 安全响应头缺失","severity":"info"}}`
 	if !HandleJSONResultLineWithResultHandler(line, state, handler) {
 		t.Fatalf("HandleJSONResultLineWithResultHandler() = false, want true")
 	}
@@ -848,7 +848,7 @@ func TestHandleJSONResultLineSkipsMatcherStatusFailures(t *testing.T) {
 	if page.Events[0].Level != "info" || page.Events[0].Type != "match_failure" {
 		t.Fatalf("unexpected failure event: %+v", page.Events[0])
 	}
-	if page.Events[0].Message != "[HTTP 安全响应头缺失][info][strict-transport-security] 匹配失败 http://10.107.71.65:8889/" {
+	if page.Events[0].Message != "[HTTP 安全响应头缺失][info][strict-transport-security] 匹配失败 http://10.10.11.65:8889/" {
 		t.Fatalf("failure message = %q", page.Events[0].Message)
 	}
 
@@ -921,7 +921,7 @@ func TestNewStateLoadsExistingMatchKeysForResumeDeduplication(t *testing.T) {
 		t.Fatalf("NewState() error = %v", err)
 	}
 
-	line := `{"template-id":"http-missing-security-headers","matcher-name":"strict-transport-security","matched-at":"http://10.107.71.65:8889/","info":{"name":"HTTP 安全响应头缺失","severity":"medium"}}`
+	line := `{"template-id":"http-missing-security-headers","matcher-name":"strict-transport-security","matched-at":"http://10.10.11.65:8889/","info":{"name":"HTTP 安全响应头缺失","severity":"medium"}}`
 	if !HandleJSONResultLine(line, state) {
 		t.Fatalf("HandleJSONResultLine() = false, want true")
 	}

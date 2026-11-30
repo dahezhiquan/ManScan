@@ -19,7 +19,7 @@ func TestToAssetHostListItemReturnsRiskAndCounts(t *testing.T) {
 	item := toAssetHostListItem(repository.AssetHostListRecord{
 		AssetHost: entity.AssetHost{
 			ID:             1,
-			IPAddress:      "10.72.160.123",
+			IPAddress:      "10.0.100.123",
 			Region:         &region,
 			Owner:          &owner,
 			OSType:         &osType,
@@ -35,7 +35,7 @@ func TestToAssetHostListItemReturnsRiskAndCounts(t *testing.T) {
 		PortCount:          4,
 	})
 
-	if item.IPAddress != "10.72.160.123" || item.AssetAddress != "10.72.160.123" {
+	if item.IPAddress != "10.0.100.123" || item.AssetAddress != "10.0.100.123" {
 		t.Fatalf("host address = %q/%q, want ip address", item.IPAddress, item.AssetAddress)
 	}
 	if item.Region != region || item.Owner != owner || item.OSType != osType || item.OSVersion != osVersion || item.RelatedDomains != relatedDomains {
@@ -70,7 +70,7 @@ func TestToAssetHostDetailReturnsPortsRiskAndCounts(t *testing.T) {
 
 	detail := toAssetHostDetail(repository.AssetHostDetailRecord{
 		AssetHost: entity.AssetHost{
-			IPAddress:      "10.72.160.123",
+			IPAddress:      "10.0.100.123",
 			Region:         &region,
 			Owner:          &owner,
 			OSType:         &osType,
@@ -98,7 +98,7 @@ func TestToAssetHostDetailReturnsPortsRiskAndCounts(t *testing.T) {
 		},
 	})
 
-	if detail.IPAddress != "10.72.160.123" || detail.Region != region || detail.Owner != owner || detail.OSType != osType || detail.OSVersion != osVersion {
+	if detail.IPAddress != "10.0.100.123" || detail.Region != region || detail.Owner != owner || detail.OSType != osType || detail.OSVersion != osVersion {
 		t.Fatalf("detail = %+v, want copied host metadata", detail)
 	}
 	if !detail.IsAlive || detail.ManualNote != manualNote || detail.RelatedDomains != relatedDomains {

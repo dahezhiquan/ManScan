@@ -34,7 +34,7 @@ func TestAssetHostPortRepositorySyncObservationsUpsertsAlivePorts(t *testing.T) 
 	laterAt := createdAt.Add(time.Hour)
 	repo := NewAssetHostPortRepository(db)
 	if err := repo.SyncObservations(context.Background(), []AssetHostPortObservation{{
-		IPAddress:   "10.72.160.153",
+		IPAddress:   "10.0.100.153",
 		Region:      "生产内网",
 		PortNumber:  8670,
 		ServiceName: "redis",
@@ -44,7 +44,7 @@ func TestAssetHostPortRepositorySyncObservationsUpsertsAlivePorts(t *testing.T) 
 		t.Fatalf("SyncObservations() insert error = %v", err)
 	}
 	if err := repo.SyncObservations(context.Background(), []AssetHostPortObservation{{
-		IPAddress:   "10.72.160.153",
+		IPAddress:   "10.0.100.153",
 		Region:      "生产内网",
 		PortNumber:  8670,
 		ServiceName: "redis",
@@ -56,7 +56,7 @@ func TestAssetHostPortRepositorySyncObservationsUpsertsAlivePorts(t *testing.T) 
 	}
 
 	var port entity.AssetHostPort
-	if err := db.Where("ip_address = ? AND port_protocol = ? AND port_number = ?", "10.72.160.153", "", 8670).First(&port).Error; err != nil {
+	if err := db.Where("ip_address = ? AND port_protocol = ? AND port_number = ?", "10.0.100.153", "", 8670).First(&port).Error; err != nil {
 		t.Fatalf("First() error = %v", err)
 	}
 	if port.PortProtocol != "" {
@@ -101,14 +101,14 @@ func TestAssetHostPortRepositorySyncObservationsKeepsServicesOnSamePort(t *testi
 	later := first.Add(time.Hour)
 	repo := NewAssetHostPortRepository(db)
 	observations := []AssetHostPortObservation{
-		{IPAddress: "10.72.160.153", PortProtocol: "tcp", PortNumber: 8080, ServiceName: "nginx", IsAlive: true},
-		{IPAddress: "10.72.160.153", PortProtocol: "tcp", PortNumber: 8080, ServiceName: "tomcat", IsAlive: true},
+		{IPAddress: "10.0.100.153", PortProtocol: "tcp", PortNumber: 8080, ServiceName: "nginx", IsAlive: true},
+		{IPAddress: "10.0.100.153", PortProtocol: "tcp", PortNumber: 8080, ServiceName: "tomcat", IsAlive: true},
 	}
 	if err := repo.SyncObservations(context.Background(), observations, first); err != nil {
 		t.Fatalf("SyncObservations() insert error = %v", err)
 	}
 	if err := repo.SyncObservations(context.Background(), []AssetHostPortObservation{
-		{IPAddress: "10.72.160.153", PortProtocol: "tcp", PortNumber: 8080, ServiceName: "nginx", AppVersion: "1.24", IsAlive: true},
+		{IPAddress: "10.0.100.153", PortProtocol: "tcp", PortNumber: 8080, ServiceName: "nginx", AppVersion: "1.24", IsAlive: true},
 	}, later); err != nil {
 		t.Fatalf("SyncObservations() update error = %v", err)
 	}
@@ -145,7 +145,7 @@ func TestAssetHostPortRepositorySyncObservationsKeepsKnownVersion(t *testing.T) 
 
 	repo := NewAssetHostPortRepository(db)
 	first := time.Date(2026, 11, 5, 20, 23, 11, 0, time.UTC)
-	base := AssetHostPortObservation{IPAddress: "10.107.71.95", PortProtocol: "tcp", PortNumber: 8022, ServiceName: "ssh", AppName: "ssh", IsAlive: true}
+	base := AssetHostPortObservation{IPAddress: "10.10.11.95", PortProtocol: "tcp", PortNumber: 8022, ServiceName: "ssh", AppName: "ssh", IsAlive: true}
 	withVersion := base
 	withVersion.AppVersion = "OpenSSH 7.4"
 	if err := repo.SyncObservations(context.Background(), []AssetHostPortObservation{base, withVersion}, first); err != nil {
@@ -185,7 +185,7 @@ func TestAssetHostPortRepositorySyncObservationsPromotesUnknownProtocol(t *testi
 	repo := NewAssetHostPortRepository(db)
 	first := time.Date(2026, 11, 5, 10, 0, 0, 0, time.UTC)
 	later := first.Add(time.Hour)
-	unknown := AssetHostPortObservation{IPAddress: "10.107.71.95", PortNumber: 8022, ServiceName: "openssh", AppName: "openssh", AppVersion: "7.4", IsAlive: true}
+	unknown := AssetHostPortObservation{IPAddress: "10.10.11.95", PortNumber: 8022, ServiceName: "openssh", AppName: "openssh", AppVersion: "7.4", IsAlive: true}
 	if err := repo.SyncObservations(context.Background(), []AssetHostPortObservation{unknown}, first); err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func TestAssetHostPortRepositorySyncObservationsMergesExistingKnownAndUnknownPro
 	repo := NewAssetHostPortRepository(db)
 	first := time.Date(2026, 11, 5, 10, 0, 0, 0, time.UTC)
 	later := first.Add(time.Hour)
-	unknown := AssetHostPortObservation{IPAddress: "10.107.71.95", PortNumber: 8022, ServiceName: "openssh", AppName: "openssh", AppVersion: "7.4", IsAlive: true}
+	unknown := AssetHostPortObservation{IPAddress: "10.10.11.95", PortNumber: 8022, ServiceName: "openssh", AppName: "openssh", AppVersion: "7.4", IsAlive: true}
 	known := unknown
 	known.PortProtocol = "tcp"
 	known.AppVersion = ""
@@ -278,7 +278,7 @@ func TestAssetHostPortRepositorySyncObservationsKeepsAmbiguousUnknownProtocol(t 
 
 	repo := NewAssetHostPortRepository(db)
 	now := time.Date(2026, 11, 5, 10, 0, 0, 0, time.UTC)
-	unknown := AssetHostPortObservation{IPAddress: "10.107.71.95", PortNumber: 53, ServiceName: "dns", IsAlive: true}
+	unknown := AssetHostPortObservation{IPAddress: "10.10.11.95", PortNumber: 53, ServiceName: "dns", IsAlive: true}
 	tcp := unknown
 	tcp.PortProtocol = "tcp"
 	udp := unknown
@@ -317,7 +317,7 @@ func TestAssetHostPortRepositoryMarkHTTPPortsInactiveUpdatesExistingHTTPOnly(t *
 	redisName := "redis"
 	if err := db.Create(&[]entity.AssetHostPort{
 		{
-			IPAddress:     "10.72.160.153",
+			IPAddress:     "10.0.100.153",
 			LastAliveAt:   &now,
 			PortCreatedAt: now,
 			PortNumber:    80,
@@ -326,7 +326,7 @@ func TestAssetHostPortRepositoryMarkHTTPPortsInactiveUpdatesExistingHTTPOnly(t *
 			IsAlive:       true,
 		},
 		{
-			IPAddress:     "10.72.160.153",
+			IPAddress:     "10.0.100.153",
 			LastAliveAt:   &now,
 			PortCreatedAt: now,
 			PortNumber:    6379,
@@ -340,15 +340,15 @@ func TestAssetHostPortRepositoryMarkHTTPPortsInactiveUpdatesExistingHTTPOnly(t *
 
 	repo := NewAssetHostPortRepository(db)
 	if err := repo.MarkHTTPPortsInactive(context.Background(), []AssetHostPortObservation{
-		{IPAddress: "10.72.160.153", PortNumber: 80},
-		{IPAddress: "10.72.160.153", PortNumber: 6379},
-		{IPAddress: "10.72.160.200", PortNumber: 80},
+		{IPAddress: "10.0.100.153", PortNumber: 80},
+		{IPAddress: "10.0.100.153", PortNumber: 6379},
+		{IPAddress: "10.0.100.200", PortNumber: 80},
 	}); err != nil {
 		t.Fatalf("MarkHTTPPortsInactive() error = %v", err)
 	}
 
 	var httpPort entity.AssetHostPort
-	if err := db.Where("ip_address = ? AND port_number = ?", "10.72.160.153", 80).First(&httpPort).Error; err != nil {
+	if err := db.Where("ip_address = ? AND port_number = ?", "10.0.100.153", 80).First(&httpPort).Error; err != nil {
 		t.Fatalf("First http port error = %v", err)
 	}
 	if httpPort.IsAlive {
@@ -356,7 +356,7 @@ func TestAssetHostPortRepositoryMarkHTTPPortsInactiveUpdatesExistingHTTPOnly(t *
 	}
 
 	var redisPort entity.AssetHostPort
-	if err := db.Where("ip_address = ? AND port_number = ?", "10.72.160.153", 6379).First(&redisPort).Error; err != nil {
+	if err := db.Where("ip_address = ? AND port_number = ?", "10.0.100.153", 6379).First(&redisPort).Error; err != nil {
 		t.Fatalf("First redis port error = %v", err)
 	}
 	if !redisPort.IsAlive {
@@ -364,7 +364,7 @@ func TestAssetHostPortRepositoryMarkHTTPPortsInactiveUpdatesExistingHTTPOnly(t *
 	}
 
 	var count int64
-	if err := db.Model(&entity.AssetHostPort{}).Where("ip_address = ?", "10.72.160.200").Count(&count).Error; err != nil {
+	if err := db.Model(&entity.AssetHostPort{}).Where("ip_address = ?", "10.0.100.200").Count(&count).Error; err != nil {
 		t.Fatalf("Count non-existing port error = %v", err)
 	}
 	if count != 0 {

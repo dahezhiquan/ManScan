@@ -1,3 +1,13 @@
+## 2026-11-30 12:05 通用化测试和文档中的资产地址
+
+- 变动目录：`pkg/input/provider/list/`、`server/internal/`，以及根目录和 `server/` 文档。
+- `pkg/input/provider/list/hmap_test.go`：将禁扫测试中的具体地址和网段替换为虚构私网地址，保留相邻地址和 CIDR 匹配关系。
+- `server/internal/pkg/scanruntime/runtime_test.go`、`server/internal/repository/asset_host_port_repository_test.go`、`server/internal/repository/asset_host_repository_test.go`、`server/internal/service/asset_host_service_test.go`、`server/internal/service/scan_task_asset_domain_test.go`、`server/internal/service/scan_task_service_test.go`：将测试数据和断言中的具体资产地址替换为虚构地址，保留端口、组件和私网分类测试语义。
+- `server/API.md`：将接口示例中的具体资产地址替换为虚构地址。
+- `AGENTS.md`：增加禁止在测试数据和文档中保留真实资产地址，以及真实环境测试后清理或随机化地址的要求。
+- `CHANGE.md`：通用化历史记录中的具体地址，并记录本次变更。
+- 修改目的或影响：减少当前仓库文件中暴露具体资产地址及关联信息的风险；不改动运行时业务逻辑或 Git 历史。
+
 ## 2026-11-27 18:29 修复自动扫描聚类结果传递与指纹回调
 
 - 变动目录：`pkg/protocols/common/automaticscan/`、`pkg/templates/`。
@@ -122,7 +132,7 @@
 - 变动文件：
   - `hmap.go`：普通 IP 和域名禁扫项按主机名精确匹配；无端口时排除该主机所有端口，指定端口时仅排除对应端口。支持域名大小写和 IPv6 等价地址比较，并保留显式正则及 CIDR 匹配。
   - `hmap_test.go`：增加相邻 IPv4、域名前缀和后缀、端口、URL、IPv6、CIDR 以及显式正则的定向回归测试。
-- 修改目的或影响：避免禁扫 `10.107.70.20` 时误排除 `10.107.70.201`，以及域名中的点号或前缀导致其他域名被误排除，同时保持实际禁扫目标生效。
+- 修改目的或影响：避免禁扫 `10.10.10.20` 时误排除 `10.10.10.201`，以及域名中的点号或前缀导致其他域名被误排除，同时保持实际禁扫目标生效。
 
 ## 2026-10-27 11:51 修复 Flow 模板请求预估低估
 

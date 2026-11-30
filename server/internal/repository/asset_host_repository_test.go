@@ -39,7 +39,7 @@ func TestAssetHostRepositoryListFiltersAndReturnsItems(t *testing.T) {
 	if err := db.Create(&[]entity.AssetHost{
 		{
 			ID:             1,
-			IPAddress:      "10.72.160.123",
+			IPAddress:      "10.0.100.123",
 			Region:         &region,
 			Owner:          &owner,
 			OSType:         &linux,
@@ -50,7 +50,7 @@ func TestAssetHostRepositoryListFiltersAndReturnsItems(t *testing.T) {
 		},
 		{
 			ID:            2,
-			IPAddress:     "10.72.160.200",
+			IPAddress:     "10.0.100.200",
 			OSType:        &windows,
 			ScanCreatedAt: now,
 			IsAlive:       false,
@@ -59,7 +59,7 @@ func TestAssetHostRepositoryListFiltersAndReturnsItems(t *testing.T) {
 		t.Fatalf("Create hosts error = %v", err)
 	}
 
-	host := "10.72.160.123"
+	host := "10.0.100.123"
 	if err := db.Create(&[]entity.Vulnerability{
 		{
 			TemplateID:         "tpl-critical",
@@ -131,11 +131,11 @@ func TestAssetHostRepositoryListFiltersAndReturnsItems(t *testing.T) {
 	page, err := repo.List(context.Background(), dto.ListAssetHostsQuery{
 		Page:             1,
 		PageSize:         10,
-		Keyword:          "10.72.160",
+		Keyword:          "10.0.100",
 		Owner:            "安全",
 		OSType:           "lin",
 		Region:           "生产",
-		AssetAddress:     "10.72.160",
+		AssetAddress:     "10.0.100",
 		RiskLevels:       []string{"critical"},
 		HasVulnerability: boolPointer(true),
 		HasPort:          boolPointer(true),
@@ -174,7 +174,7 @@ func TestAssetHostRepositoryListFiltersAndReturnsItems(t *testing.T) {
 	if err != nil {
 		t.Fatalf("List() with empty filters error = %v", err)
 	}
-	if page.Total != 1 || len(page.Items) != 1 || page.Items[0].IPAddress != "10.72.160.200" {
+	if page.Total != 1 || len(page.Items) != 1 || page.Items[0].IPAddress != "10.0.100.200" {
 		t.Fatalf("empty risk filtered page = %+v, want host without vulnerabilities or ports", page)
 	}
 }
@@ -202,7 +202,7 @@ func TestAssetHostRepositoryDetailReturnsPortsAndFilteredVulnerabilityStats(t *t
 	osVersion := "5.15"
 	manualNote := "核心主机"
 	relatedDomains := "app.example.com"
-	host := "10.72.160.123"
+	host := "10.0.100.123"
 	if err := db.Create(&entity.AssetHost{
 		IPAddress:      host,
 		Region:         &region,
@@ -218,7 +218,7 @@ func TestAssetHostRepositoryDetailReturnsPortsAndFilteredVulnerabilityStats(t *t
 		t.Fatalf("Create host error = %v", err)
 	}
 
-	otherHost := "10.72.160.200"
+	otherHost := "10.0.100.200"
 	if err := db.Create(&[]entity.Vulnerability{
 		{
 			TemplateID:         "tpl-high",
@@ -338,7 +338,7 @@ func TestAssetHostRepositoryDetailReturnsPortsAndFilteredVulnerabilityStats(t *t
 	}
 
 	repo := NewAssetHostRepository(db)
-	detail, err := repo.Detail(context.Background(), " 10.72.160.123 ")
+	detail, err := repo.Detail(context.Background(), " 10.0.100.123 ")
 	if err != nil {
 		t.Fatalf("Detail() error = %v", err)
 	}
@@ -383,7 +383,7 @@ func TestAssetHostRepositoryUpdateManualNote(t *testing.T) {
 	}
 
 	if err := db.Create(&entity.AssetHost{
-		IPAddress:     "10.72.160.123",
+		IPAddress:     "10.0.100.123",
 		ScanCreatedAt: time.Date(2026, 10, 12, 10, 0, 0, 0, time.UTC),
 		IsAlive:       true,
 	}).Error; err != nil {
@@ -392,22 +392,22 @@ func TestAssetHostRepositoryUpdateManualNote(t *testing.T) {
 
 	repo := NewAssetHostRepository(db)
 	note := "堡垒机入口"
-	if err := repo.UpdateManualNote(context.Background(), " 10.72.160.123 ", &note); err != nil {
+	if err := repo.UpdateManualNote(context.Background(), " 10.0.100.123 ", &note); err != nil {
 		t.Fatalf("UpdateManualNote() error = %v", err)
 	}
 
 	var asset entity.AssetHost
-	if err := db.Where("ip_address = ?", "10.72.160.123").First(&asset).Error; err != nil {
+	if err := db.Where("ip_address = ?", "10.0.100.123").First(&asset).Error; err != nil {
 		t.Fatalf("First() error = %v", err)
 	}
 	if asset.ManualNote == nil || *asset.ManualNote != note {
 		t.Fatalf("manual_note = %v, want %q", asset.ManualNote, note)
 	}
 
-	if err := repo.UpdateManualNote(context.Background(), "10.72.160.123", nil); err != nil {
+	if err := repo.UpdateManualNote(context.Background(), "10.0.100.123", nil); err != nil {
 		t.Fatalf("UpdateManualNote(nil) error = %v", err)
 	}
-	if err := db.Where("ip_address = ?", "10.72.160.123").First(&asset).Error; err != nil {
+	if err := db.Where("ip_address = ?", "10.0.100.123").First(&asset).Error; err != nil {
 		t.Fatalf("First() after clear error = %v", err)
 	}
 	if asset.ManualNote != nil {
@@ -432,7 +432,7 @@ func TestAssetHostRepositoryUpdateManualNoteReturnsNotFound(t *testing.T) {
 
 	repo := NewAssetHostRepository(db)
 	note := "不存在"
-	if err := repo.UpdateManualNote(context.Background(), "10.72.160.250", &note); !errors.Is(err, gorm.ErrRecordNotFound) {
+	if err := repo.UpdateManualNote(context.Background(), "10.0.100.250", &note); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("UpdateManualNote() error = %v, want gorm.ErrRecordNotFound", err)
 	}
 }
@@ -458,14 +458,14 @@ func TestAssetHostRepositorySyncObservationsUpsertsAliveHosts(t *testing.T) {
 	laterAt := createdAt.Add(time.Hour)
 	repo := NewAssetHostRepository(db)
 	if err := repo.SyncObservations(context.Background(), []AssetHostObservation{{
-		IPAddress: "10.72.160.123",
+		IPAddress: "10.0.100.123",
 		Region:    "生产内网",
 		IsAlive:   true,
 	}}, createdAt); err != nil {
 		t.Fatalf("SyncObservations() insert error = %v", err)
 	}
 	if err := repo.SyncObservations(context.Background(), []AssetHostObservation{{
-		IPAddress: "10.72.160.123",
+		IPAddress: "10.0.100.123",
 		Region:    "核心网段",
 		IsAlive:   true,
 	}}, laterAt); err != nil {
@@ -473,7 +473,7 @@ func TestAssetHostRepositorySyncObservationsUpsertsAliveHosts(t *testing.T) {
 	}
 
 	var host entity.AssetHost
-	if err := db.Where("ip_address = ?", "10.72.160.123").First(&host).Error; err != nil {
+	if err := db.Where("ip_address = ?", "10.0.100.123").First(&host).Error; err != nil {
 		t.Fatalf("First() error = %v", err)
 	}
 	if !host.ScanCreatedAt.Equal(createdAt) {

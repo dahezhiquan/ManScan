@@ -2564,8 +2564,8 @@ curl -X PATCH "http://127.0.0.1:8686/api/v1/domain-assets/manual-note" \
     "items": [
       {
         "id": 1,
-        "ip_address": "10.72.160.123",
-        "asset_address": "10.72.160.123",
+        "ip_address": "10.0.100.123",
+        "asset_address": "10.0.100.123",
         "region": "生产区",
         "owner": "安全团队",
         "os_type": "linux",
@@ -2603,7 +2603,7 @@ curl -X PATCH "http://127.0.0.1:8686/api/v1/domain-assets/manual-note" \
 - 使用示例：
 
 ```bash
-curl "http://127.0.0.1:8686/api/v1/host-assets?page=1&page_size=10&keyword=10.72&os_type=linux&region=生产&risk_level=critical&has_vulnerability=true&has_port=true"
+curl "http://127.0.0.1:8686/api/v1/host-assets?page=1&page_size=10&keyword=10.0.100&os_type=linux&region=生产&risk_level=critical&has_vulnerability=true&has_port=true"
 ```
 
 ## 34.1 导出主机资产清单
@@ -2641,7 +2641,7 @@ curl -H "Authorization: Bearer YOUR_ACCESS_TOKEN" -o host-assets.xlsx "http://12
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `ip_address` | `string` | 是 | 主机资产 IP 地址，需与 `manscan_asset_host.ip_address` 完全一致，例如 `10.72.160.123` |
+| `ip_address` | `string` | 是 | 主机资产 IP 地址，需与 `manscan_asset_host.ip_address` 完全一致，例如 `10.0.100.123` |
 | `asset_address` | `string` | 否 | `ip_address` 的兼容别名；当 `ip_address` 为空时生效 |
 
 - 响应格式：
@@ -2651,7 +2651,7 @@ curl -H "Authorization: Bearer YOUR_ACCESS_TOKEN" -o host-assets.xlsx "http://12
   "code": 0,
   "message": "success",
   "data": {
-    "ip_address": "10.72.160.123",
+    "ip_address": "10.0.100.123",
     "region": "生产区",
     "owner": "安全团队",
     "os_type": "linux",
@@ -2703,7 +2703,7 @@ curl -H "Authorization: Bearer YOUR_ACCESS_TOKEN" -o host-assets.xlsx "http://12
 - 使用示例：
 
 ```bash
-curl "http://127.0.0.1:8686/api/v1/host-assets/detail?ip_address=10.72.160.123"
+curl "http://127.0.0.1:8686/api/v1/host-assets/detail?ip_address=10.0.100.123"
 ```
 
 ## 36. 修改主机资产人工备注
@@ -2714,7 +2714,7 @@ curl "http://127.0.0.1:8686/api/v1/host-assets/detail?ip_address=10.72.160.123"
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `ip_address` | `string` | 是 | 主机资产 IP 地址，需与 `manscan_asset_host.ip_address` 完全一致，例如 `10.72.160.123` |
+| `ip_address` | `string` | 是 | 主机资产 IP 地址，需与 `manscan_asset_host.ip_address` 完全一致，例如 `10.0.100.123` |
 | `asset_address` | `string` | 否 | `ip_address` 的兼容别名；当 `ip_address` 为空时生效 |
 | `manual_note` | `string` | 否 | 人工备注，服务端会去除首尾空白，最多 5000 个字符；传空字符串或仅空白字符串表示清空备注 |
 
@@ -2725,7 +2725,7 @@ curl "http://127.0.0.1:8686/api/v1/host-assets/detail?ip_address=10.72.160.123"
   "code": 0,
   "message": "success",
   "data": {
-    "ip_address": "10.72.160.123",
+    "ip_address": "10.0.100.123",
     "manual_note": "堡垒机入口"
   }
 }
@@ -2742,7 +2742,7 @@ curl "http://127.0.0.1:8686/api/v1/host-assets/detail?ip_address=10.72.160.123"
 curl -X PATCH "http://127.0.0.1:8686/api/v1/host-assets/manual-note" \
   -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"ip_address":"10.72.160.123","manual_note":"堡垒机入口"}'
+  -d '{"ip_address":"10.0.100.123","manual_note":"堡垒机入口"}'
 ```
 
 清空备注示例：
@@ -2751,7 +2751,7 @@ curl -X PATCH "http://127.0.0.1:8686/api/v1/host-assets/manual-note" \
 curl -X PATCH "http://127.0.0.1:8686/api/v1/host-assets/manual-note" \
   -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"ip_address":"10.72.160.123","manual_note":""}'
+  -d '{"ip_address":"10.0.100.123","manual_note":""}'
 ```
 
 ## 37. 获取域名资产最新页面截图
@@ -2762,7 +2762,7 @@ curl -X PATCH "http://127.0.0.1:8686/api/v1/host-assets/manual-note" \
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `domain` | `string` | 是 | 域名资产地址，例如 `http://10.107.71.65:8889`；最多 2048 个字符且不能包含控制字符 |
+| `domain` | `string` | 是 | 域名资产地址，例如 `http://10.10.11.65:8889`；最多 2048 个字符且不能包含控制字符 |
 
 - 响应格式：
 
@@ -2771,9 +2771,9 @@ curl -X PATCH "http://127.0.0.1:8686/api/v1/host-assets/manual-note" \
   "code": 0,
   "message": "success",
   "data": {
-    "domain": "http://10.107.71.65:8889",
+    "domain": "http://10.10.11.65:8889",
     "captured_date": "2026-10-15",
-    "file_name": "http:__10.107.71.65:8889_20261015-101500_42.png",
+    "file_name": "http:__10.10.11.65:8889_20261015-101500_42.png",
     "content_type": "image/png",
     "image_base64": "iVBORw0KGgoAAA..."
   }
@@ -2782,7 +2782,7 @@ curl -X PATCH "http://127.0.0.1:8686/api/v1/host-assets/manual-note" \
 
 - 说明：
   - 服务端在项目根目录的 `screenshots` 目录中查找截图。
-  - 新文件名格式为 `<资产键>_<YYYYMMDD-HHmmss>_<任务ID>.<扩展名>`，并兼容历史 `<资产键>_<YYYYMMDD>.<扩展名>`。资产键由 `domain` 中的 `/` 替换为 `_` 得到，例如 `http://10.107.71.65:8889` 对应前缀 `http:__10.107.71.65:8889_`。
+  - 新文件名格式为 `<资产键>_<YYYYMMDD-HHmmss>_<任务ID>.<扩展名>`，并兼容历史 `<资产键>_<YYYYMMDD>.<扩展名>`。资产键由 `domain` 中的 `/` 替换为 `_` 得到，例如 `http://10.10.11.65:8889` 对应前缀 `http:__10.10.11.65:8889_`。
   - 接口按文件名中的合法采集时间选择最新截图，不使用文件修改时间；历史日期文件的采集时间按当天零点处理。
   - `image_base64` 是不带 Data URL 前缀的标准 Base64；前端展示时可按 `data:<content_type>;base64,<image_base64>` 组装。
   - 仅支持内容确认为 PNG、JPEG 或 WebP 的普通文件；单张截图最大为 20 MiB。目录、符号链接、日期格式错误及其他扩展名文件不会参与匹配。
@@ -2797,7 +2797,7 @@ curl -X PATCH "http://127.0.0.1:8686/api/v1/host-assets/manual-note" \
 ```bash
 curl -G "http://127.0.0.1:8686/api/v1/domain-assets/screenshots/latest" \
   -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \
-  --data-urlencode "domain=http://10.107.71.65:8889"
+  --data-urlencode "domain=http://10.10.11.65:8889"
 ```
 
 ## 38. 获取域名资产历史页面截图
@@ -2825,16 +2825,16 @@ curl -G "http://127.0.0.1:8686/api/v1/domain-assets/screenshots/latest" \
     "totalPages": 1,
     "items": [
       {
-        "domain": "http://10.107.71.65:8889",
+        "domain": "http://10.10.11.65:8889",
         "captured_date": "2026-10-15",
-        "file_name": "http:__10.107.71.65:8889_20261015-101500_42.png",
+        "file_name": "http:__10.10.11.65:8889_20261015-101500_42.png",
         "content_type": "image/png",
         "image_base64": "iVBORw0KGgoAAA..."
       },
       {
-        "domain": "http://10.107.71.65:8889",
+        "domain": "http://10.10.11.65:8889",
         "captured_date": "2026-10-15",
-        "file_name": "http:__10.107.71.65:8889_20261015-091500_41.png",
+        "file_name": "http:__10.10.11.65:8889_20261015-091500_41.png",
         "content_type": "image/png",
         "image_base64": "iVBORw0KGgoBBB..."
       }
@@ -2858,7 +2858,7 @@ curl -G "http://127.0.0.1:8686/api/v1/domain-assets/screenshots/latest" \
 ```bash
 curl -G "http://127.0.0.1:8686/api/v1/domain-assets/screenshots" \
   -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \
-  --data-urlencode "domain=http://10.107.71.65:8889" \
+  --data-urlencode "domain=http://10.10.11.65:8889" \
   --data-urlencode "page=1" \
   --data-urlencode "page_size=10"
 ```
