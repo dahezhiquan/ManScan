@@ -12,7 +12,7 @@ CREATE TABLE `manscan_vulnerabilities` (
                                            `fixed_at` DATETIME DEFAULT NULL COMMENT '漏洞修复时间',
 
                                            `status` VARCHAR(32) NOT NULL DEFAULT 'unreviewed'
-                                               COMMENT '漏洞状态: unreviewed=未审核, confirmed=已确认, ticketed=已发单, fixed=已修复, false_positive=误报, ignored=忽略',
+                                               COMMENT '漏洞状态: unreviewed=未审核, confirmed=已确认, ticketed=已发单, fixed=已修复, recurred=复发, false_positive=误报, ignored=忽略',
 
                                            `asset_path` TEXT DEFAULT NULL COMMENT '漏洞资产完整路径',
                                            `asset_endpoint` VARCHAR(255) DEFAULT NULL COMMENT '漏洞资产端点，不含协议前缀，格式为 domain:port 或 ip:port',

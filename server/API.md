@@ -50,11 +50,12 @@ Authorization: Bearer <access_token>
   "message": "success",
   "data": {
     "vulnerability_status": {
-      "total": 100,
+      "total": 103,
       "unreviewed": 40,
       "confirmed": 20,
       "ticketed": 10,
       "fixed": 15,
+      "recurred": 3,
       "false_positive": 10,
       "ignored": 5
     },
@@ -70,7 +71,7 @@ Authorization: Bearer <access_token>
 }
 ```
 
-- 字段说明：所有数量均为整数；`vulnerability_status` 从 `manscan_vulnerabilities` 统计所有漏洞记录（包括已修复、误报和忽略），六个状态分别对应未审核、已确认、已发单、已修复、误报和忽略。
+- 字段说明：所有数量均为整数；`vulnerability_status` 从 `manscan_vulnerabilities` 统计所有漏洞记录，七个状态分别对应未审核、已确认、已发单、已修复、复发、误报和忽略。
 - 待处理口径：仅统计 `status=unreviewed` 的漏洞，`total` 与 `vulnerability_status.unreviewed` 相等，等级字段依次表示严重、高危、中危、低危。`info`、`unknown` 等等级计入 `total`，不计入这四个等级字段，因此四项之和可能小于 `total`。
 - 高危开放端口口径：`manscan_asset_host_port` 中同时满足 `is_alive=1` 和 `is_high_risk_port=1` 的记录，按 `ip_address` 与 `port_number` 去重后计数；不同主机的相同端口数字分别计数。
 - 错误码：`40101` / HTTP 401 表示未登录或令牌无效；`50301` / HTTP 503 表示查询失败或超时，`data=null`，可稍后重试。
@@ -1643,7 +1644,7 @@ curl -N "http://127.0.0.1:8686/api/v1/scans/1/stream?offset=1"
   - 列表默认按严重级别从高到低排序：`critical`、`high`、`medium`、`low`、`info`、`unknown`；同级别按 `last_found_at DESC, id DESC` 排序。
   - `keyword` 匹配逻辑为 `vulnerability_name OR template_id` 模糊匹配，该 OR 条件与其他筛选条件整体做 AND 组合。
   - `severity`、`status`、`protocol` 为精确匹配；协议值按模板顶层执行块白名单归一化，例如 `network` 会按 `tcp` 处理。
-  - 漏洞状态包括：`unreviewed` 未审核、`confirmed` 已确认、`ticketed` 已发单、`fixed` 已修复、`false_positive` 误报、`ignored` 忽略。
+  - 漏洞状态包括：`unreviewed` 未审核、`confirmed` 已确认、`ticketed` 已发单、`fixed` 已修复、`recurred` 复发、`false_positive` 误报、`ignored` 忽略。同一漏洞指纹的已修复漏洞再次命中时自动变为复发并清空 `fixed_at`；其他状态保持不变。
   - `asset_host`、`template_id`、`vulnerability_name`、`latest_scan_task_name` 为模糊匹配。
   - `tag` 和 `tags` 含义一致；`severity` 和 `level` 含义一致，前端任选一种命名即可。
 
@@ -1663,7 +1664,7 @@ curl "http://127.0.0.1:8686/api/v1/vulnerabilities?page=1&page_size=20&keyword=s
   - “搜索漏洞名称或 Template ID”输入框统一传 `keyword=<输入值>`，前端不再自行判断传 `vulnerability_name` 还是 `template_id`。
   - 筛选区提供 `asset_host`、`status`、`tags`、`severity`、`latest_scan_task_name`、`protocol`。扫描任务名称选项来自 `/api/v1/scans/options/names`，多选值用重复 query 参数或逗号分隔传给后端。
   - 翻页、修改每页数量、修改筛选条件时重新请求列表；筛选条件变化后将 `page` 重置为 `1`。
-  - 严重级别建议按 `critical`、`high`、`medium`、`low`、`info`、`unknown` 做固定选项；状态建议按 `unreviewed`、`confirmed`、`ticketed`、`fixed`、`false_positive`、`ignored` 做固定选项。
+  - 严重级别建议按 `critical`、`high`、`medium`、`low`、`info`、`unknown` 做固定选项；状态建议按 `unreviewed`、`confirmed`、`ticketed`、`fixed`、`recurred`、`false_positive`、`ignored` 做固定选项。
 
 ## 18.1 导出漏洞筛选结果
 
@@ -1703,7 +1704,7 @@ curl -o vulnerabilities.xlsx "http://127.0.0.1:8686/api/v1/vulnerabilities/expor
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `id` | `int64` | 是 | 漏洞 ID，路径参数，必须为大于 `0` 的整数 |
-| `status` | `string` | 是 | 请求体字段，漏洞状态，只允许 `unreviewed`、`confirmed`、`ticketed`、`fixed`、`false_positive`、`ignored` |
+| `status` | `string` | 是 | 请求体字段，漏洞状态，只允许 `unreviewed`、`confirmed`、`ticketed`、`fixed`、`recurred`、`false_positive`、`ignored` |
 
 - 请求体示例：
 
@@ -1732,7 +1733,7 @@ curl -o vulnerabilities.xlsx "http://127.0.0.1:8686/api/v1/vulnerabilities/expor
   - 当 `status=fixed` 时，后端会将 `fixed_at` 更新为当前服务器时间。
   - 当 `status` 为其他任一允许状态时，后端会清空 `fixed_at`。
   - 状态值会去除首尾空格并转为小写后保存。
-  - 漏洞状态含义：`unreviewed` 未审核、`confirmed` 已确认、`ticketed` 已发单、`fixed` 已修复、`false_positive` 误报、`ignored` 忽略。
+  - 漏洞状态含义：`unreviewed` 未审核、`confirmed` 已确认、`ticketed` 已发单、`fixed` 已修复、`recurred` 复发、`false_positive` 误报、`ignored` 忽略。
 
 - 错误码说明：
   - `40001`：漏洞 ID 非法、请求体非法，或 `status` 不在允许范围内
@@ -1758,7 +1759,7 @@ curl -X PATCH "http://127.0.0.1:8686/api/v1/vulnerabilities/1/status" \
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `ids` | `int64[]` | 是 | 漏洞 ID 列表，必须是 `1-1000` 个大于 `0` 的整数；重复 ID 会自动去重 |
-| `status` | `string` | 是 | 漏洞状态，只允许 `unreviewed`、`confirmed`、`ticketed`、`fixed`、`false_positive`、`ignored` |
+| `status` | `string` | 是 | 漏洞状态，只允许 `unreviewed`、`confirmed`、`ticketed`、`fixed`、`recurred`、`false_positive`、`ignored` |
 
 - 请求体示例：
 

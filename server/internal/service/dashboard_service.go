@@ -69,6 +69,8 @@ func (dashboard *dashboardService) GetOverview(ctx context.Context) (*dto.Dashbo
 			result.VulnerabilityStatus.Ticketed += count.Count
 		case vulnerabilityStatusFixed:
 			result.VulnerabilityStatus.Fixed += count.Count
+		case vulnerabilityStatusRecurred:
+			result.VulnerabilityStatus.Recurred += count.Count
 		case vulnerabilityStatusFalsePositive:
 			result.VulnerabilityStatus.FalsePositive += count.Count
 		case vulnerabilityStatusIgnored:

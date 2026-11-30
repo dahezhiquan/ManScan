@@ -7,6 +7,7 @@ type DashboardVulnerabilityStatusCounts struct {
 	Confirmed     int64 `json:"confirmed"`
 	Ticketed      int64 `json:"ticketed"`
 	Fixed         int64 `json:"fixed"`
+	Recurred      int64 `json:"recurred"`
 	FalsePositive int64 `json:"false_positive"`
 	Ignored       int64 `json:"ignored"`
 }

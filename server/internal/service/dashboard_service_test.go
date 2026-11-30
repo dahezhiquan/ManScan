@@ -85,10 +85,11 @@ func TestDashboardServiceOverview(t *testing.T) {
 		{Status: "unreviewed", Severity: "info", Count: 5}, {Status: "unreviewed", Severity: "unknown", Count: 6},
 		{Status: "confirmed", Severity: "critical", Count: 7}, {Status: "ticketed", Count: 8},
 		{Status: "fixed", Count: 9}, {Status: "false_positive", Count: 10}, {Status: "ignored", Count: 11},
+		{Status: "recurred", Count: 12},
 	}}
 	result, err := NewDashboardService(stub, nil).GetOverview(context.Background())
 	want := &dto.DashboardOverviewResponse{
-		VulnerabilityStatus:    dto.DashboardVulnerabilityStatusCounts{Total: 66, Unreviewed: 21, Confirmed: 7, Ticketed: 8, Fixed: 9, FalsePositive: 10, Ignored: 11},
+		VulnerabilityStatus:    dto.DashboardVulnerabilityStatusCounts{Total: 78, Unreviewed: 21, Confirmed: 7, Ticketed: 8, Fixed: 9, Recurred: 12, FalsePositive: 10, Ignored: 11},
 		PendingVulnerabilities: dto.DashboardPendingVulnerabilityCounts{Total: 21, Critical: 1, High: 2, Medium: 3, Low: 4},
 		HighRiskOpenPorts:      7,
 	}
