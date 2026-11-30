@@ -1600,7 +1600,7 @@ curl -N "http://127.0.0.1:8686/api/v1/scans/1/stream?offset=1"
 | `page` | `int` | 否 | 页码，最小为 `1`，默认 `1` |
 | `page_size` | `int` | 否 | 每页数量，范围 `1-100`，默认 `10` |
 | `keyword` | `string` | 否 | 按漏洞名称或模板 ID 统一模糊搜索 |
-| `asset_host` | `string` / `string[]` | 否 | 按资产 Host 模糊过滤，支持逗号分隔和多参数 |
+| `asset_endpoint` | `string` / `string[]` | 否 | 按资产 Endpoint 模糊过滤（域名或 IP，可含端口），支持逗号分隔和多参数 |
 | `status` | `string` / `string[]` | 否 | 按漏洞状态精确过滤，支持逗号分隔和多参数；状态值见下方漏洞状态说明 |
 | `tag` / `tags` | `string` / `string[]` | 否 | 按漏洞标签过滤，支持逗号分隔和多参数 |
 | `severity` / `level` | `string` / `string[]` | 否 | 按严重级别精确过滤，支持逗号分隔和多参数 |
@@ -1645,7 +1645,8 @@ curl -N "http://127.0.0.1:8686/api/v1/scans/1/stream?offset=1"
   - `keyword` 匹配逻辑为 `vulnerability_name OR template_id` 模糊匹配，该 OR 条件与其他筛选条件整体做 AND 组合。
   - `severity`、`status`、`protocol` 为精确匹配；协议值按模板顶层执行块白名单归一化，例如 `network` 会按 `tcp` 处理。
   - 漏洞状态包括：`unreviewed` 未审核、`confirmed` 已确认、`ticketed` 已发单、`fixed` 已修复、`recurred` 复发、`false_positive` 误报、`ignored` 忽略。同一漏洞指纹的已修复漏洞再次命中时自动变为复发并清空 `fixed_at`；其他状态保持不变。
-  - `asset_host`、`template_id`、`vulnerability_name`、`latest_scan_task_name` 为模糊匹配。
+  - `asset_endpoint`、`template_id`、`vulnerability_name`、`latest_scan_task_name` 为大小写不敏感的模糊匹配。同一参数的多个值按 OR 匹配，不同参数按 AND 组合。
+  - 资产筛选仅匹配 `asset_endpoint` 字段，不匹配解析得到的 `asset_host` 或完整路径 `asset_path`；例如 `app.example.test:443` 只匹配包含该端点的记录，输入 `app.example.test` 可匹配该域名的不同端口。原 `asset_host` 查询参数已移除，不再参与筛选；响应中的 `asset_host` 字段保留。
   - `tag` 和 `tags` 含义一致；`severity` 和 `level` 含义一致，前端任选一种命名即可。
 
 - 错误码说明：
@@ -1655,14 +1656,15 @@ curl -N "http://127.0.0.1:8686/api/v1/scans/1/stream?offset=1"
 - 使用示例：
 
 ```bash
-curl "http://127.0.0.1:8686/api/v1/vulnerabilities?page=1&page_size=20&keyword=security-header&asset_host=192.0.2.10&status=unreviewed&severity=high&tag=cve&protocol=http"
+curl "http://127.0.0.1:8686/api/v1/vulnerabilities?page=1&page_size=20&keyword=security-header&asset_endpoint=app.example.test%3A443&status=unreviewed&severity=high&tag=cve&protocol=http"
 ```
 
 - 前端实现需求：
   - 新增“漏洞查询”列表页，进入页面默认请求 `GET /api/v1/vulnerabilities?page=1&page_size=10`。
   - 表格列至少展示 `name`、`severity`、`template_id`、`asset_host`、`status`；建议同时展示 `latest_scan_task_name`、`protocol`、`last_found_at` 便于溯源。
   - “搜索漏洞名称或 Template ID”输入框统一传 `keyword=<输入值>`，前端不再自行判断传 `vulnerability_name` 还是 `template_id`。
-  - 筛选区提供 `asset_host`、`status`、`tags`、`severity`、`latest_scan_task_name`、`protocol`。扫描任务名称选项来自 `/api/v1/scans/options/names`，多选值用重复 query 参数或逗号分隔传给后端。
+  - 筛选区提供 `asset_endpoint`、`status`、`tags`、`severity`、`latest_scan_task_name`、`protocol`。扫描任务名称选项来自 `/api/v1/scans/options/names`，多选值用重复 query 参数或逗号分隔传给后端。
+  - 资产筛选框文案改为“资产 Endpoint”。前端 `src/pages/VulnerabilitiesPage.vue` 中的提示文案、筛选状态和请求映射需同步调整；`src/api/vulnerabilities.js` 中列表及导出共用的查询参数由 `asset_host` 改为 `asset_endpoint`。
   - 翻页、修改每页数量、修改筛选条件时重新请求列表；筛选条件变化后将 `page` 重置为 `1`。
   - 严重级别建议按 `critical`、`high`、`medium`、`low`、`info`、`unknown` 做固定选项；状态建议按 `unreviewed`、`confirmed`、`ticketed`、`fixed`、`recurred`、`false_positive`、`ignored` 做固定选项。
 
@@ -1674,7 +1676,7 @@ curl "http://127.0.0.1:8686/api/v1/vulnerabilities?page=1&page_size=20&keyword=s
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `keyword` | `string` | 否 | 漏洞名称或模板 ID 模糊搜索 |
-| `asset_host` | `string` / `string[]` | 否 | 资产 Host 模糊匹配 |
+| `asset_endpoint` | `string` / `string[]` | 否 | 资产 Endpoint 模糊匹配（域名或 IP，可含端口） |
 | `status` | `string` / `string[]` | 否 | 漏洞状态精确匹配 |
 | `tag` / `tags` | `string` / `string[]` | 否 | 漏洞标签匹配 |
 | `severity` / `level` | `string` / `string[]` | 否 | 严重级别精确匹配 |
@@ -1692,7 +1694,7 @@ curl "http://127.0.0.1:8686/api/v1/vulnerabilities?page=1&page_size=20&keyword=s
 - 使用示例：
 
 ```bash
-curl -o vulnerabilities.xlsx "http://127.0.0.1:8686/api/v1/vulnerabilities/export?status=unreviewed&severity=high&tag=cve"
+curl -o vulnerabilities.xlsx "http://127.0.0.1:8686/api/v1/vulnerabilities/export?asset_endpoint=app.example.test%3A443&status=unreviewed&severity=high&tag=cve"
 ```
 
 ## 19. 更新漏洞状态
