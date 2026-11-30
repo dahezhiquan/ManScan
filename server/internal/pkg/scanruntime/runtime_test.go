@@ -649,7 +649,7 @@ func TestFormatJSONResultMessageWithExtractedResultsOnly(t *testing.T) {
 
 	payload := map[string]interface{}{
 		"template-id": "tls-version",
-		"host":        "anquan.duxiaoman-int.com:443",
+		"host":        "security.example.test:443",
 		"extracted-results": []interface{}{
 			"tls12",
 			"tls13",
@@ -661,7 +661,7 @@ func TestFormatJSONResultMessageWithExtractedResultsOnly(t *testing.T) {
 	}
 
 	got := FormatJSONResultMessage(payload)
-	want := "[TLS 版本识别（证书安全）][info] 命中 anquan.duxiaoman-int.com:443\nextracted-results：tls12, tls13"
+	want := "[TLS 版本识别（证书安全）][info] 命中 security.example.test:443\nextracted-results：tls12, tls13"
 	if got != want {
 		t.Fatalf("FormatJSONResultMessageWithExtractedResultsOnly() = %q, want %q", got, want)
 	}

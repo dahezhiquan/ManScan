@@ -9,18 +9,18 @@ import (
 )
 
 func TestNonHTTPFingerprintPreservesServiceEndpoint(t *testing.T) {
-	for _, cachedDomain := range []string{"rjy-f3l-vcse.duxiaoman.com", "rjy-f3l-vcse.duxiaoman.com:443"} {
+	for _, cachedDomain := range []string{"sip.example.test", "sip.example.test:443"} {
 		t.Run(cachedDomain, func(t *testing.T) {
 			repo := &assetDomainRepositoryStub{}
 			svc := &scanTaskService{assetDomainRepository: repo}
 			resolver := newAssetDomainFingerprintTargetResolver([]assetDomainFingerprintTarget{{
-				Input: "rjy-f3l-vcse.duxiaoman.com", Domain: cachedDomain,
+				Input: "sip.example.test", Domain: cachedDomain,
 			}})
-			const endpoint = "rjy-f3l-vcse.duxiaoman.com:5060"
+			const endpoint = "sip.example.test:5060"
 			observations, err := svc.buildAssetDomainServiceAssetsFromPayloadWithResolver(context.Background(), map[string]interface{}{
 				"template-id": "sip-options-detect", "type": "javascript",
-				"matched-at": endpoint, "input": "rjy-f3l-vcse.duxiaoman.com",
-				"host": "rjy-f3l-vcse.duxiaoman.com", "port": "443",
+				"matched-at": endpoint, "input": "sip.example.test",
+				"host": "sip.example.test", "port": "443",
 				"matcher-name": "sip",
 				"info":         map[string]interface{}{"tags": []string{"detect", "sip", "tcp", "udp"}},
 			}, resolver)

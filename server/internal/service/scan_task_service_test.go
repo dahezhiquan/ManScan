@@ -801,13 +801,13 @@ func TestBuildVulnerabilityFingerprintSeparatesAssetEndpoints(t *testing.T) {
 	keyPath := "/service/rest/swagger.json"
 	composerFingerprint := buildVulnerabilityFingerprint(
 		"nexus-repository-swagger-unauth",
-		"composer.duxiaoman-int.com:443",
+		"composer.example.test:443",
 		"http",
 		keyPath,
 	)
 	pipFingerprint := buildVulnerabilityFingerprint(
 		"nexus-repository-swagger-unauth",
-		"pip.duxiaoman-int.com:443",
+		"packages.example.test:443",
 		"http",
 		keyPath,
 	)
@@ -834,7 +834,7 @@ func TestBuildVulnerabilityNameUsesExtractorNameWhenMatcherNameMissing(t *testin
 
 	vulnerability, err := svc.buildVulnerabilityFromPayload(context.Background(), 235, "任务235", map[string]interface{}{
 		"template-id":       "secrets-patterns-pii",
-		"matched-at":        "https://www.dxmpay.com",
+		"matched-at":        "https://www.example.test",
 		"type":              "http",
 		"extractor-name":    "visa_cards",
 		"extracted-results": []interface{}{"4010338246627559"},

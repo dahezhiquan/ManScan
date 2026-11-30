@@ -2350,7 +2350,7 @@ curl -X DELETE "http://127.0.0.1:8686/api/v1/asset-config-centers/1" \
 
 - 说明：
   - 域名资产在扫描前 HTTP 探测完成后同步存活状态：成功取得响应的地址设为 `is_alive=true`，本次已检查但未取得响应的已有地址设为 `is_alive=false`；任务成功结束时不再重复同步域名存活状态。
-  - 非 HTTP 服务指纹命中明确的域名端口（例如 `rjy-f3l-vcse.duxiaoman.com:5060`）时，组件表和域名主表均使用完整的 `域名:端口`；HTTP 前置缓存不会覆盖该服务端口。主记录缺失时，与组件在同一事务中补建，`title` 固定为 `非 HTTP 服务`，`is_alive=true`，首次及最近存活时间为补建时间，HTTP 状态码、请求和响应不填充；已有主记录的标题、探测信息和时间不被补建操作覆盖。此类服务命中不改变任务的 HTTP 存活/无响应目标统计，纯 IP 服务仍归入主机及端口资产。
+  - 非 HTTP 服务指纹命中明确的域名端口（例如 `sip.example.test:5060`）时，组件表和域名主表均使用完整的 `域名:端口`；HTTP 前置缓存不会覆盖该服务端口。主记录缺失时，与组件在同一事务中补建，`title` 固定为 `非 HTTP 服务`，`is_alive=true`，首次及最近存活时间为补建时间，HTTP 状态码、请求和响应不填充；已有主记录的标题、探测信息和时间不被补建操作覆盖。此类服务命中不改变任务的 HTTP 存活/无响应目标统计，纯 IP 服务仍归入主机及端口资产。
   - `first_alive_at` 记录首次探测存活的同步时间，已有值不覆盖；`last_alive_at` 记录最近一次探测存活的扫描前同步时间。探测不存活时保留两个时间字段的原值。
   - `request`、`response` 分别表示该域名资产最近一次探测保存的请求与响应原文；没有记录时返回空字符串。
   - `has_form`、`has_upload`、`has_admin`、`has_uc_login`、`has_baidu_login` 为可空布尔值；数据库值为 `NULL` 时接口返回 `null`，`false` 表示已确认不存在。
@@ -3305,7 +3305,7 @@ curl -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \
       attack_path_batch_size: 500
       claude_binary: /usr/local/bin/claude # 仅 cli 模式需要
 
-`attack_path_mode` 默认 `hybrid`，可选 `hybrid` / `batch` / `cli`；并发数默认 5、范围 1–32；每批条数默认 500、范围 1–1000。未填写或数值为 0 时使用默认值，越界配置会阻止服务启动。这些配置修改后需要重启服务，不支持按上传请求覆盖。原力平台的 URL 和 API Key 必须在第三方 API Key 管理中配置，描述填写 `原力平台`；同名配置必须唯一，URL 使用 `https://ai-force.duxiaoman-int.com/` 或其 `/agent-api/openai` 地址。
+`attack_path_mode` 默认 `hybrid`，可选 `hybrid` / `batch` / `cli`；并发数默认 5、范围 1–32；每批条数默认 500、范围 1–1000。未填写或数值为 0 时使用默认值，越界配置会阻止服务启动。这些配置修改后需要重启服务，不支持按上传请求覆盖。原力平台的 URL 和 API Key 必须在第三方 API Key 管理中配置，描述填写 `原力平台`；同名配置必须唯一，URL 使用服务端允许的原力平台地址或其 `/agent-api/openai` 地址。
 
 ### 提示词配置
 
@@ -3454,7 +3454,7 @@ curl -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \
 5. 工具 `finish` 校验所有路径均已提交、无未处理片段，完成文件同步。CLI 成功退出且文件工具确认完成后，任务才标记 `completed`；仅返回“处理完成”等自然语言不能让任务成功。
 6. 下载接口直接流式读取 `data/attack-path-tasks/<任务ID>/output.<执行租约>.txt`。数据库不保存 TXT 正文，只在 `output_file_name` 列保存受校验的结果文件名。输入和结果均必须存在对应的本地文件，不再回退读取数据库正文。
 
-模型请求链路：`Claude CLI → 服务端本地 Messages 适配器 → https://ai-force.duxiaoman-int.com/agent-api/openai/v1/chat/completions`。适配器读取并解密数据库密钥，附加 Authorization、UUAP-ID 和随机 REQUEST-ID，并转换工具定义、tool_use/tool_result、tool_calls 及结束原因。上游完整返回后会转为 CLI 所需的 Messages JSON/SSE；此处不是上游逐 token 实时转发。
+模型请求链路：`Claude CLI → 服务端本地 Messages 适配器 → 原力平台 Chat Completions 接口`。适配器读取并解密数据库密钥，附加 Authorization、UUAP-ID 和随机 REQUEST-ID，并转换工具定义、tool_use/tool_result、tool_calls 及结束原因。上游完整返回后会转为 CLI 所需的 Messages JSON/SSE；此处不是上游逐 token 实时转发。
 
 文件工具链路：`Claude CLI → 仅回环监听、随机凭据鉴权的任务 MCP 服务 → 当前任务已打开的输入/结果文件`。CLI 只允许上述三个 MCP 工具，使用独立临时配置、严格 MCP 配置和非交互权限模式；内置通用 Shell/任意文件工具不开放。文件工具不接收任意路径、命令或替换文本，无法通过路径参数访问其他任务或服务器配置。上传路径仅作为模型判断数据，不会对这些路径发起 HTTP 请求。
 
@@ -3502,7 +3502,7 @@ cli 模式单次任务执行最长 24 小时；每次 AI Force 请求最长 5 �
 
 ### 通知事件和卡片字段
 
-当前事件包括 `scan_started` 和 `high_severity_vulnerability`。`scan_started`：扫描任务已成功入库并完成运行态初始化，即将启动扫描时触发。包含 `POST /api/v1/scans` 和 `POST /api/v1/scans/:id/rescan`；恢复暂停任务不会重复发送。创建失败和参数校验失败不会发送。此处“发起”不表示主扫描子进程已经加载完模版。`high_severity_vulnerability`：扫描结果首次插入漏洞表且等级为 `high` 或 `critical` 时触发；相同 `vuln_fingerprint` 的后续命中只更新记录，不重复预警。标题按等级显示为“ManScan 新增高危漏洞”或“ManScan 新增严重漏洞”；正文保留漏洞名称、模板 ID、资产端点、扫描任务名称和发现时间，去掉等级和任务 ID，并添加可点击的“漏洞链接”。链接基址默认是 `http://manscan-zz.duxiaoman-int.com:6080`；可通过环境变量 `MANSCAN_PUBLIC_URL` 设置部署环境使用的前端站点 origin（仅接受 http/https origin，不含路径、查询或片段），链接路径为 `/vulnerabilities/{漏洞ID}`。
+当前事件包括 `scan_started` 和 `high_severity_vulnerability`。`scan_started`：扫描任务已成功入库并完成运行态初始化，即将启动扫描时触发。包含 `POST /api/v1/scans` 和 `POST /api/v1/scans/:id/rescan`；恢复暂停任务不会重复发送。创建失败和参数校验失败不会发送。此处“发起”不表示主扫描子进程已经加载完模版。`high_severity_vulnerability`：扫描结果首次插入漏洞表且等级为 `high` 或 `critical` 时触发；相同 `vuln_fingerprint` 的后续命中只更新记录，不重复预警。标题按等级显示为“ManScan 新增高危漏洞”或“ManScan 新增严重漏洞”；正文保留漏洞名称、模板 ID、资产端点、扫描任务名称和发现时间，去掉等级和任务 ID，并添加可点击的“漏洞链接”。链接基址默认使用服务端配置的站点地址；可通过环境变量 `MANSCAN_PUBLIC_URL` 设置部署环境使用的前端站点 origin（仅接受 http/https origin，不含路径、查询或片段），链接路径为 `/vulnerabilities/{漏洞ID}`。
 
 | 卡片字段 | 取值口径 |
 | --- | --- |

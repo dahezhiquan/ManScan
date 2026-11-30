@@ -374,7 +374,7 @@ func TestNotificationDispatchEnabledAndExplicitTest(t *testing.T) {
 }
 
 func TestHighSeverityVulnerabilityNotificationDispatch(t *testing.T) {
-	t.Setenv("MANSCAN_PUBLIC_URL", "http://manscan-zz.duxiaoman-int.com:6080")
+	t.Setenv("MANSCAN_PUBLIC_URL", "http://manscan.example.test:6080")
 	s, _, sender := newNotificationTestService(t)
 	enabled := true
 	webhook := testNotificationWebhook
@@ -398,7 +398,7 @@ func TestHighSeverityVulnerabilityNotificationDispatch(t *testing.T) {
 	if len(sender.payloads) != 1 {
 		t.Fatalf("delivered %d cards, want one", len(sender.payloads))
 	}
-	for _, want := range []string{"ManScan 新增严重漏洞", "ฅ^•ﻌ•^ฅ", "🛡 漏洞", "🧩 模板", "🎯 资产", "📋 扫描任务", "🕒 发现时间", "远程代码执行", "CVE-demo", "app.example.test:443", "nightly scan", "2026-11-26T01:02:03Z", "🐾 点击查看漏洞详情", "[漏洞链接](http://manscan-zz.duxiaoman-int.com:6080/vulnerabilities/1998)"} {
+	for _, want := range []string{"ManScan 新增严重漏洞", "ฅ^•ﻌ•^ฅ", "🛡 漏洞", "🧩 模板", "🎯 资产", "📋 扫描任务", "🕒 发现时间", "远程代码执行", "CVE-demo", "app.example.test:443", "nightly scan", "2026-11-26T01:02:03Z", "🐾 点击查看漏洞详情", "[漏洞链接](http://manscan.example.test:6080/vulnerabilities/1998)"} {
 		if !strings.Contains(string(sender.payloads[0]), want) {
 			t.Fatalf("card missing %q: %s", want, sender.payloads[0])
 		}

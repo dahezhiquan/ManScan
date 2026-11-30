@@ -69,7 +69,7 @@ func TestAssetDomainRepositorySyncServiceAssetsCreatesMissingParents(t *testing.
 	if err := db.First(&before, existing.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	const endpoint = "rjy-f3l-vcse.duxiaoman.com:5060"
+	const endpoint = "sip.example.test:5060"
 	observedAt := oldTime.Add(time.Hour)
 	repo := NewAssetDomainRepository(db)
 	components := []AssetDomainServiceAssetObservation{

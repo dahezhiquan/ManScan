@@ -39,12 +39,12 @@ func TestAIForceClaudeGatewayConvertsMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gateway, err := NewAIForceClaudeGateway("global.anthropic.claude-sonnet-5", "operator_dxm", "local-secret", aiForceKeyRepo{&entity.ThirdPartyAPIKey{PlatformURL: "https://ai-force.duxiaoman-int.com/", Description: "原力平台", EncryptedKey: ciphertext}}, box)
+	gateway, err := NewAIForceClaudeGateway("global.anthropic.claude-sonnet-5", "operator", "local-secret", aiForceKeyRepo{&entity.ThirdPartyAPIKey{PlatformURL: "https://" + aiForceHost + "/", Description: "原力平台", EncryptedKey: ciphertext}}, box)
 	if err != nil {
 		t.Fatal(err)
 	}
 	gateway.client = &http.Client{Transport: gatewayTransport(func(req *http.Request) (*http.Response, error) {
-		if req.URL.String() != "https://ai-force.duxiaoman-int.com/agent-api/openai/v1/chat/completions" || req.Header.Get("Authorization") != "Bearer real-upstream-key" || req.Header.Get("UUAP-ID") != "operator_dxm" || req.Header.Get("REQUEST-ID") == "" {
+		if req.URL.String() != "https://"+aiForceHost+"/agent-api/openai/v1/chat/completions" || req.Header.Get("Authorization") != "Bearer real-upstream-key" || req.Header.Get("UUAP-ID") != "operator" || req.Header.Get("REQUEST-ID") == "" {
 			t.Errorf("upstream route or headers incorrect: url=%s", req.URL)
 		}
 		var payload struct {

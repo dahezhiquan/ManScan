@@ -378,8 +378,8 @@ http:
 		Headers: map[string][]string{
 			"Content-Type": {"text/html"},
 		},
-		Data:    []byte(`<html><body>contact wallet-kefu@duxiaoman.com</body></html>`),
-		Raw:     "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html><body>contact wallet-kefu@duxiaoman.com</body></html>",
+		Data:    []byte(`<html><body>contact support@example.test</body></html>`),
+		Raw:     "HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n<html><body>contact support@example.test</body></html>",
 		Request: "GET / HTTP/1.1\r\nHost: example.test\r\n\r\n",
 	}
 	runAssetDomainPreflightGlobalMatchers(state, globalMatchers, nil, "example.test", "http://example.test/", "example.test:80", resp)
@@ -392,7 +392,7 @@ http:
 	if event.Level != "match" || event.TemplateID != "preflight-email-exposure" || event.Severity != "high" {
 		t.Fatalf("Event = %+v, want high severity preflight-email-exposure match", event)
 	}
-	if !strings.Contains(event.Message, "wallet-kefu@duxiaoman.com") {
+	if !strings.Contains(event.Message, "support@example.test") {
 		t.Fatalf("Event message = %q, want extracted email", event.Message)
 	}
 }
@@ -573,7 +573,7 @@ func TestAssetDomainRegion(t *testing.T) {
 
 	networkRegions := buildAssetDomainNetworkRegions([]repository.AssetDomainNetworkItem{
 		{ItemName: "10.0.0.0/8", SmallCategory: "生产内网"},
-		{ItemName: "113.204.105.41-100", SmallCategory: "公网业务段"},
+		{ItemName: "198.51.100.41-100", SmallCategory: "公网业务段"},
 		{ItemName: "203.0.113.100-41", SmallCategory: "反向无效段"},
 		{ItemName: "invalid-cidr", SmallCategory: "无效网段"},
 	})
@@ -589,17 +589,17 @@ func TestAssetDomainRegion(t *testing.T) {
 		},
 		{
 			name:   "ip in last octet range",
-			domain: "113.204.105.41:443",
+			domain: "198.51.100.41:443",
 			want:   "公网业务段",
 		},
 		{
 			name:   "ip at last octet range end",
-			domain: "113.204.105.100:443",
+			domain: "198.51.100.100:443",
 			want:   "公网业务段",
 		},
 		{
 			name:   "ip outside last octet range",
-			domain: "113.204.105.101:443",
+			domain: "198.51.100.101:443",
 			want:   "未知",
 		},
 		{
@@ -614,7 +614,7 @@ func TestAssetDomainRegion(t *testing.T) {
 		},
 		{
 			name:   "domain with internal label suffix",
-			domain: "ai-force.duxiaoman-int.com:443",
+			domain: "service-int.example.test:443",
 			want:   "内网",
 		},
 		{
@@ -1397,15 +1397,15 @@ func TestAssetDomainFingerprintResultUsesOriginalTargetDomainAfterRedirect(t *te
 		},
 	}
 	resolver := newAssetDomainFingerprintTargetResolver([]assetDomainFingerprintTarget{{
-		Input:    "https://anquan.duxiaoman-int.com",
-		Domain:   "anquan.duxiaoman-int.com:443",
-		FinalURL: "https://sso.duxiaoman-int.com/login",
+		Input:    "https://security.example.test",
+		Domain:   "security.example.test:443",
+		FinalURL: "https://login.example.test/login",
 	}})
 
 	observations, err := svc.buildAssetDomainServiceAssetsFromPayloadWithResolver(context.Background(), map[string]interface{}{
 		"template-id":  "openresty-detect",
-		"matched-at":   "https://sso.duxiaoman-int.com/login",
-		"host":         "sso.duxiaoman-int.com",
+		"matched-at":   "https://login.example.test/login",
+		"host":         "login.example.test",
 		"port":         "443",
 		"matcher-name": "openresty",
 		"info": map[string]interface{}{
@@ -1419,7 +1419,7 @@ func TestAssetDomainFingerprintResultUsesOriginalTargetDomainAfterRedirect(t *te
 	if len(observations) != 1 {
 		t.Fatalf("observations = %+v, want one component", observations)
 	}
-	if observations[0].Domain != "anquan.duxiaoman-int.com:443" {
+	if observations[0].Domain != "security.example.test:443" {
 		t.Fatalf("observations[0].Domain = %q, want original target endpoint", observations[0].Domain)
 	}
 }
@@ -1441,22 +1441,22 @@ func TestAssetDomainFingerprintResultPrefersOriginalInputForSharedRedirect(t *te
 	}
 	resolver := newAssetDomainFingerprintTargetResolver([]assetDomainFingerprintTarget{
 		{
-			Input:    "https://anquan.duxiaoman-int.com",
-			Domain:   "anquan.duxiaoman-int.com:443",
-			FinalURL: "https://sso.duxiaoman-int.com/login",
+			Input:    "https://security.example.test",
+			Domain:   "security.example.test:443",
+			FinalURL: "https://login.example.test/login",
 		},
 		{
-			Input:    "https://baoxian.duxiaoman-int.com",
-			Domain:   "baoxian.duxiaoman-int.com:443",
-			FinalURL: "https://sso.duxiaoman-int.com/login",
+			Input:    "https://service.example.test",
+			Domain:   "service.example.test:443",
+			FinalURL: "https://login.example.test/login",
 		},
 	})
 
 	observations, err := svc.buildAssetDomainServiceAssetsFromPayloadWithResolver(context.Background(), map[string]interface{}{
 		"template-id":  "openresty-detect",
-		"input":        "https://baoxian.duxiaoman-int.com",
-		"matched-at":   "https://sso.duxiaoman-int.com/login",
-		"host":         "sso.duxiaoman-int.com",
+		"input":        "https://service.example.test",
+		"matched-at":   "https://login.example.test/login",
+		"host":         "login.example.test",
 		"port":         "443",
 		"matcher-name": "openresty",
 		"info": map[string]interface{}{
@@ -1470,7 +1470,7 @@ func TestAssetDomainFingerprintResultPrefersOriginalInputForSharedRedirect(t *te
 	if len(observations) != 1 {
 		t.Fatalf("observations = %+v, want one component", observations)
 	}
-	if observations[0].Domain != "baoxian.duxiaoman-int.com:443" {
+	if observations[0].Domain != "service.example.test:443" {
 		t.Fatalf("observations[0].Domain = %q, want original input endpoint", observations[0].Domain)
 	}
 }
@@ -1648,8 +1648,8 @@ func TestAssetDomainFingerprintVersionIgnoresProductNameFallback(t *testing.T) {
 
 	observations, err := svc.buildAssetDomainServiceAssetsFromPayload(context.Background(), map[string]interface{}{
 		"template-id":       "apache-detect",
-		"matched-at":        "https://www.dxmpay.com/",
-		"host":              "www.dxmpay.com",
+		"matched-at":        "https://www.example.test/",
+		"host":              "www.example.test",
 		"port":              "443",
 		"extracted-results": []interface{}{"Apache"},
 		"info": map[string]interface{}{
@@ -1669,8 +1669,8 @@ func TestAssetDomainFingerprintVersionIgnoresProductNameFallback(t *testing.T) {
 
 	observations, err = svc.buildAssetDomainServiceAssetsFromPayload(context.Background(), map[string]interface{}{
 		"template-id":       "apache-detect",
-		"matched-at":        "https://www.dxmpay.com/",
-		"host":              "www.dxmpay.com",
+		"matched-at":        "https://www.example.test/",
+		"host":              "www.example.test",
 		"port":              "443",
 		"extracted-results": []interface{}{"Apache/2.4.57"},
 		"info": map[string]interface{}{

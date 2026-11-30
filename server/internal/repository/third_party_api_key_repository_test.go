@@ -26,14 +26,14 @@ func TestFindAIForceSelectsUniqueDescriptionRecord(t *testing.T) {
 	if _, err := repo.FindAIForce(ctx); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("missing platform error = %v, want record not found", err)
 	}
-	for _, item := range []entity.ThirdPartyAPIKey{{PlatformURL: "https://example.com/", Description: "其他平台"}, {PlatformURL: "https://ai-force.duxiaoman-int.com/", Description: " 原力平台 "}, {PlatformURL: "https://AI-force.duxiaoman-int.com/", Description: "其他平台"}} {
+	for _, item := range []entity.ThirdPartyAPIKey{{PlatformURL: "https://example.com/", Description: "其他平台"}, {PlatformURL: "https://ai.example.test/", Description: " 原力平台 "}, {PlatformURL: "https://AI.example.test/", Description: "其他平台"}} {
 		item.EncryptedKey = "ciphertext"
 		if err := repo.Create(ctx, &item); err != nil {
 			t.Fatal(err)
 		}
 	}
 	item, err := repo.FindAIForce(ctx)
-	if err != nil || item.PlatformURL != "https://ai-force.duxiaoman-int.com/" {
+	if err != nil || item.PlatformURL != "https://ai.example.test/" {
 		t.Fatalf("selected item = %+v, error = %v", item, err)
 	}
 	if err := repo.Create(ctx, &entity.ThirdPartyAPIKey{PlatformURL: "https://custom-ai.internal/agent-api/openai", Description: "原力平台", EncryptedKey: "other"}); err != nil {
