@@ -32,6 +32,8 @@ Authorization: Bearer <access_token>
 
 统计口径说明：
 
+- 漏洞数量与资产风险统计统一排除 `fixed`（已修复）、`false_positive`（误报），状态比较不区分大小写；`ignored`（忽略）仍参与统计。适用于主页漏洞概览、资产风险分布、主机漏洞排行，以及域名/主机资产列表、详情、筛选与导出。
+
 - 扫描任务响应中的 `tech_count` 表示指纹命中数量，即命中结果中 `info.tags` 包含 `tech`、`detect` 或 `favicon` 任一标签的数量，不再根据模板名称或结果名称是否包含“指纹识别”判断。
 
 ## 主页仪表盘
@@ -50,13 +52,13 @@ Authorization: Bearer <access_token>
   "message": "success",
   "data": {
     "vulnerability_status": {
-      "total": 103,
+      "total": 78,
       "unreviewed": 40,
       "confirmed": 20,
       "ticketed": 10,
-      "fixed": 15,
+      "fixed": 0,
       "recurred": 3,
-      "false_positive": 10,
+      "false_positive": 0,
       "ignored": 5
     },
     "pending_vulnerabilities": {
@@ -71,7 +73,7 @@ Authorization: Bearer <access_token>
 }
 ```
 
-- 字段说明：所有数量均为整数；`vulnerability_status` 从 `manscan_vulnerabilities` 统计所有漏洞记录，七个状态分别对应未审核、已确认、已发单、已修复、复发、误报和忽略。
+- 字段说明：所有数量均为整数；`vulnerability_status` 从 `manscan_vulnerabilities` 统计排除已修复、误报后的漏洞记录，`total` 包含忽略状态；七个状态字段保留，其中 `fixed`、`false_positive` 固定返回 `0`，其余分别统计未审核、已确认、已发单、复发和忽略。
 - 待处理口径：仅统计 `status=unreviewed` 的漏洞，`total` 与 `vulnerability_status.unreviewed` 相等，等级字段依次表示严重、高危、中危、低危。`info`、`unknown` 等等级计入 `total`，不计入这四个等级字段，因此四项之和可能小于 `total`。
 - 高危开放端口口径：`manscan_asset_host_port` 中同时满足 `is_alive=1` 和 `is_high_risk_port=1` 的记录，按 `ip_address` 与 `port_number` 去重后计数；不同主机的相同端口数字分别计数。
 - 错误码：`40101` / HTTP 401 表示未登录或令牌无效；`50301` / HTTP 503 表示查询失败或超时，`data=null`，可稍后重试。
@@ -101,8 +103,8 @@ curl -H 'Authorization: Bearer <access_token>' \
 
 - 字段说明：`hosts` 表示 `manscan_asset_host` 中的资产数量，`domains` 表示 `manscan_asset_domain` 中的资产数量，均包含当前不存活的资产。每个资产只归入一个等级。
 - 关联口径：主机按 `manscan_vulnerabilities.asset_host = manscan_asset_host.ip_address` 关联；域名按 `manscan_vulnerabilities.asset_endpoint = manscan_asset_domain.domain` 关联，保留资产端点中的端口，不做域名截断。未登记到对应资产表的漏洞不会增加资产数量。
-- 风险口径：排除 `fixed`、`false_positive`、`ignored` 状态，以剩余漏洞的最高等级按 `critical > high > medium > low` 分类；此处仍排除 `ignored`，与资产列表和详情仅排除 `fixed`、`false_positive` 的口径不同。
-- 无风险口径：`no_risk` 表示不存在有效漏洞的资产（包括仅关联已修复、误报、忽略漏洞的资产）。额外返回 `unknown`：有有效漏洞但其等级全部为 `info`、`unknown` 或其他未识别值的资产，避免错误归为无风险。六项之和等于对应资产表的记录总数。
+- 风险口径：仅排除 `fixed`、`false_positive` 状态，`ignored` 参与统计，以剩余漏洞的最高等级按 `critical > high > medium > low` 分类，与资产列表、详情和导出口径一致。
+- 无风险口径：`no_risk` 表示不存在有效漏洞的资产（包括仅关联已修复、误报漏洞的资产）。额外返回 `unknown`：有有效漏洞但其等级全部为 `info`、`unknown` 或其他未识别值的资产，避免错误归为无风险。六项之和等于对应资产表的记录总数。
 - 错误码：`40101` / HTTP 401 表示未登录或令牌无效；`50301` / HTTP 503 表示任一聚合查询失败或超时，`data=null`，不返回部分结果。
 - 使用示例：
 
@@ -135,7 +137,7 @@ curl -H 'Authorization: Bearer <access_token>' \
 ```
 
 - 字段说明：`top_vulnerabilities` 表示主机 IP 与漏洞数量，`top_ports` 表示主机 IP 与存活端口数字数量。只返回存在对应记录且登记在 `manscan_asset_host` 中的主机，不补零，不要求主机本身 `is_alive=1`。
-- 漏洞数量口径：按 `asset_host` 关联 IP，统计所有状态的漏洞记录（与主机资产列表排除已修复、误报的口径不同）；不会将仅有域名端点、没有主机 IP 关联的漏洞猜测分配给主机。
+- 漏洞数量口径：按 `asset_host` 关联 IP，仅排除 `fixed`、`false_positive` 后统计漏洞记录，包含 `ignored`，与主机资产列表口径一致；不会将仅有域名端点、没有主机 IP 关联的漏洞猜测分配给主机。
 - 端口数量口径：按 `ip_address` 关联 IP，仅统计 `is_alive=1` 的记录；同一主机的相同 `port_number` 只计 1 个，不区分协议和服务名，与主机资产列表的 `port_count` 口径一致。
 - 排序：数量降序；数量相同按 IP 字符串升序。少于 10 项时返回实际条数，无数据返回 `[]`。
 - 错误码：`40101` / HTTP 401 表示未登录或令牌无效；`50301` / HTTP 503 表示任一查询失败或超时，`data=null`。

@@ -76,7 +76,7 @@ func TestDashboardRepositoryAssetRiskCounts(t *testing.T) {
 	createDashboardRows(t, db, &domains)
 	createDashboardRows(t, db, &vulnerabilities)
 	repo := NewDashboardRepository(db)
-	want := entity.DashboardAssetRiskCount{Critical: 1, High: 1, Medium: 1, Low: 1, NoRisk: 2, Unknown: 2}
+	want := entity.DashboardAssetRiskCount{Critical: 2, High: 1, Medium: 1, Low: 0, NoRisk: 2, Unknown: 2}
 	for name, query := range map[string]func(context.Context) (entity.DashboardAssetRiskCount, error){
 		"hosts": repo.FindHostRiskCounts, "domains": repo.FindDomainRiskCounts,
 	} {
@@ -95,7 +95,7 @@ func TestDashboardRepositoryVulnerabilityCountsAndHighRiskPorts(t *testing.T) {
 	createDashboardRows(t, db, &[]entity.Vulnerability{
 		{Status: "unreviewed", Severity: "critical"}, {Status: "UNREVIEWED", Severity: "CRITICAL"},
 		{Status: "confirmed", Severity: "high"}, {Status: "ticketed", Severity: "medium"},
-		{Status: "fixed", Severity: "low"}, {Status: "false_positive", Severity: "info"}, {Status: "ignored", Severity: "unknown"},
+		{Status: "FiXeD", Severity: "low"}, {Status: "FALSE_POSITIVE", Severity: "info"}, {Status: "ignored", Severity: "unknown"},
 	})
 	createDashboardRows(t, db, &[]entity.AssetHostPort{
 		{IPAddress: "10.0.0.1", PortProtocol: "tcp", PortNumber: 80, ServiceName: dashboardString("http"), IsAlive: true, IsHighRiskPort: assetDomainTestPtr(true)},
@@ -107,18 +107,21 @@ func TestDashboardRepositoryVulnerabilityCountsAndHighRiskPorts(t *testing.T) {
 	})
 	repo := NewDashboardRepository(db)
 	counts, err := repo.ListVulnerabilityCounts(context.Background())
-	if err != nil || len(counts) != 6 {
-		t.Fatalf("counts = %+v, error = %v, want 6 groups", counts, err)
+	if err != nil || len(counts) != 4 {
+		t.Fatalf("counts = %+v, error = %v, want 4 groups", counts, err)
 	}
 	var total, pending int64
 	for _, count := range counts {
+		if count.Status == "fixed" || count.Status == "false_positive" {
+			t.Fatalf("excluded status returned: %+v", count)
+		}
 		total += count.Count
 		if count.Status == "unreviewed" && count.Severity == "critical" {
 			pending = count.Count
 		}
 	}
-	if total != 7 || pending != 2 {
-		t.Fatalf("total/pending = %d/%d, want 7/2", total, pending)
+	if total != 5 || pending != 2 {
+		t.Fatalf("total/pending = %d/%d, want 5/2", total, pending)
 	}
 	ports, err := repo.CountHighRiskOpenPorts(context.Background())
 	if err != nil || ports != 2 {
@@ -132,9 +135,16 @@ func TestDashboardRepositoryRankingsLimitAndFilters(t *testing.T) {
 	for index := 1; index <= 12; index++ {
 		host := fmt.Sprintf("10.0.0.%02d", index)
 		createDashboardRows(t, db, &entity.AssetHost{IPAddress: host})
-		createDashboardRows(t, db, &entity.Vulnerability{AssetHost: &host, Status: "fixed"})
+		createDashboardRows(t, db, &entity.Vulnerability{AssetHost: &host, Status: "ignored"})
 		createDashboardRows(t, db, &entity.AssetHostPort{IPAddress: host, IsAlive: true, ServiceName: dashboardString(fmt.Sprintf("service%02d", index))})
 		createDashboardRows(t, db, &entity.AssetDomainServiceAsset{Domain: host + ":443", AppName: fmt.Sprintf("app%02d", index), IsAlive: true})
+	}
+	createDashboardRows(t, db, &entity.AssetHost{IPAddress: "192.0.2.1"})
+	for _, host := range []string{"192.0.2.1", "10.0.0.01", "10.0.0.12"} {
+		createDashboardRows(t, db, &[]entity.Vulnerability{
+			{AssetHost: dashboardString(host), Status: "FIXED"},
+			{AssetHost: dashboardString(host), Status: "false_positive"},
+		})
 	}
 	createDashboardRows(t, db, &entity.Vulnerability{AssetHost: dashboardString("not-a-host.example.com"), Status: "unreviewed"})
 	createDashboardRows(t, db, &[]entity.AssetHostPort{

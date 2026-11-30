@@ -29,11 +29,12 @@ func NewDashboardRepository(db *gorm.DB) DashboardRepository {
 	return &dashboardRepository{db: db}
 }
 
-// ListVulnerabilityCounts 在一次查询中按状态和等级统计全部漏洞。
+// ListVulnerabilityCounts 在一次查询中按状态和等级统计排除已修复、误报后的漏洞。
 func (repo *dashboardRepository) ListVulnerabilityCounts(ctx context.Context) ([]entity.DashboardVulnerabilityCount, error) {
 	counts := make([]entity.DashboardVulnerabilityCount, 0)
 	err := repo.db.WithContext(ctx).Model(&entity.Vulnerability{}).
 		Select("LOWER(COALESCE(status, '')) AS status, LOWER(COALESCE(severity, '')) AS severity, COUNT(*) AS count").
+		Where("LOWER(COALESCE(status, '')) NOT IN ?", excludedAssetVulnerabilityStatuses).
 		Group("LOWER(COALESCE(status, '')), LOWER(COALESCE(severity, ''))").Scan(&counts).Error
 	return counts, err
 }
@@ -64,7 +65,7 @@ func (repo *dashboardRepository) findAssetRiskCounts(ctx context.Context, table,
 		Select(vulnerabilityColumn+` AS asset_key, MAX(CASE LOWER(COALESCE(severity, ''))
 			WHEN 'critical' THEN 5 WHEN 'high' THEN 4 WHEN 'medium' THEN 3 WHEN 'low' THEN 2 ELSE 1 END) AS risk_rank`).
 		Where(vulnerabilityColumn+" IS NOT NULL AND "+vulnerabilityColumn+" <> ''").
-		Where("LOWER(COALESCE(status, '')) NOT IN ?", []string{"fixed", "false_positive", "ignored"}).
+		Where("LOWER(COALESCE(status, '')) NOT IN ?", excludedAssetVulnerabilityStatuses).
 		Group(vulnerabilityColumn)
 	var counts entity.DashboardAssetRiskCount
 	err := repo.db.WithContext(ctx).Table(table+" AS a").
@@ -79,12 +80,13 @@ func (repo *dashboardRepository) findAssetRiskCounts(ctx context.Context, table,
 	return counts, err
 }
 
-// ListTopHostVulnerabilities 返回所有状态漏洞数量最多的十个登记主机。
+// ListTopHostVulnerabilities 返回排除已修复、误报后漏洞数量最多的十个登记主机。
 func (repo *dashboardRepository) ListTopHostVulnerabilities(ctx context.Context) ([]entity.DashboardHostCount, error) {
 	counts := make([]entity.DashboardHostCount, 0)
 	err := repo.db.WithContext(ctx).Table("manscan_vulnerabilities AS v").
 		Joins("INNER JOIN manscan_asset_host AS h ON h.ip_address = v.asset_host").
 		Select("h.ip_address AS ip_address, COUNT(*) AS count").
+		Where("LOWER(COALESCE(v.status, '')) NOT IN ?", excludedAssetVulnerabilityStatuses).
 		Group("h.ip_address").Order("count DESC, h.ip_address ASC").Limit(10).Scan(&counts).Error
 	return counts, err
 }
