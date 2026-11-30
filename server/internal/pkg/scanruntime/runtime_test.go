@@ -630,7 +630,7 @@ func TestFormatJSONResultMessageWithExtractorName(t *testing.T) {
 		"extracted-results": []interface{}{
 			"tls11",
 		},
-		"host": "ct-xray.dxmkj01-int.com:443",
+		"host": "tls-fixture.example.test:443",
 		"info": map[string]interface{}{
 			"name":     "弃用 TLS/SSL 协议检测（证书安全）",
 			"severity": "info",
@@ -638,7 +638,7 @@ func TestFormatJSONResultMessageWithExtractorName(t *testing.T) {
 	}
 
 	got := FormatJSONResultMessage(payload)
-	want := "[弃用 TLS/SSL 协议检测（证书安全）][info][tls_1.1] 命中 ct-xray.dxmkj01-int.com:443\nextracted-results：tls11"
+	want := "[弃用 TLS/SSL 协议检测（证书安全）][info][tls_1.1] 命中 tls-fixture.example.test:443\nextracted-results：tls11"
 	if got != want {
 		t.Fatalf("FormatJSONResultMessageWithExtractorName() = %q, want %q", got, want)
 	}
