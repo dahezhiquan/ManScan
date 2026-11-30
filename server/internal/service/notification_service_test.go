@@ -374,8 +374,8 @@ func TestNotificationDispatchEnabledAndExplicitTest(t *testing.T) {
 }
 
 func TestHighSeverityVulnerabilityNotificationDispatch(t *testing.T) {
-	t.Setenv("MANSCAN_PUBLIC_URL", "http://manscan.example.test:6080")
 	s, _, sender := newNotificationTestService(t)
+	s.publicURL = "http://manscan.example.test:6080"
 	enabled := true
 	webhook := testNotificationWebhook
 	description := "新增高危漏洞时通知测试群"
@@ -409,9 +409,13 @@ func TestHighSeverityVulnerabilityNotificationDispatch(t *testing.T) {
 		}
 	}
 	event.Vulnerability.Severity = "high"
-	card, err := buildHighSeverityVulnerabilityCard("red", event)
+	card, err := buildHighSeverityVulnerabilityCard("red", event, "http://manscan.example.test:6080")
 	if err != nil || !strings.Contains(string(card), "ManScan 新增高危漏洞") {
 		t.Fatalf("high severity card = %s, error = %v", card, err)
+	}
+	card, err = buildHighSeverityVulnerabilityCard("red", event, "")
+	if err != nil || strings.Contains(string(card), "漏洞链接") {
+		t.Fatalf("card with no public URL = %s, error = %v", card, err)
 	}
 }
 

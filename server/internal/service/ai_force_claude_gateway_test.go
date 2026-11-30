@@ -17,6 +17,8 @@ import (
 
 type aiForceKeyRepo struct{ item *entity.ThirdPartyAPIKey }
 
+const aiForceHost = "ai.example.test"
+
 func (r aiForceKeyRepo) Create(context.Context, *entity.ThirdPartyAPIKey) error { return nil }
 func (r aiForceKeyRepo) List(context.Context, dto.ListThirdPartyAPIKeysQuery) (*dto.PageResult[entity.ThirdPartyAPIKey], error) {
 	return nil, nil
@@ -39,7 +41,7 @@ func TestAIForceClaudeGatewayConvertsMessages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	gateway, err := NewAIForceClaudeGateway("global.anthropic.claude-sonnet-5", "operator", "local-secret", aiForceKeyRepo{&entity.ThirdPartyAPIKey{PlatformURL: "https://" + aiForceHost + "/", Description: "原力平台", EncryptedKey: ciphertext}}, box)
+	gateway, err := NewAIForceClaudeGateway("global.anthropic.claude-sonnet-5", "operator", "local-secret", aiForceHost, aiForceKeyRepo{&entity.ThirdPartyAPIKey{PlatformURL: "https://" + aiForceHost + "/", Description: "原力平台", EncryptedKey: ciphertext}}, box)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,5 +80,17 @@ func TestAIForceClaudeGatewayConvertsMessages(t *testing.T) {
 }
 
 type gatewayTransport func(*http.Request) (*http.Response, error)
+
+func TestAIForceClaudeGatewayRejectsInvalidHost(t *testing.T) {
+	box, err := secretbox.New(strings.Repeat("x", 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, host := range []string{"", "https://ai.example.test", "user@ai.example.test", "ai.example.test/path", "ai.example.test?x=1"} {
+		if _, err := NewAIForceClaudeGateway("model", "operator", "key", host, aiForceKeyRepo{}, box); err == nil {
+			t.Fatalf("accepted invalid host %q", host)
+		}
+	}
+}
 
 func (f gatewayTransport) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }

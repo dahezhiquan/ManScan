@@ -118,7 +118,7 @@ func Run() error {
 	if migrationErr != nil {
 		return fmt.Errorf("初始化通知配置表失败: %w", migrationErr)
 	}
-	notificationService := service.NewNotificationService(notificationRepository, templateRepository, service.NewFeishuSender(), logger)
+	notificationService := service.NewNotificationService(notificationRepository, templateRepository, service.NewFeishuSender(), logger, cfg.Notification.PublicURL)
 	scanTaskService := service.NewScanTaskService(
 		scanTaskRepository,
 		vulnerabilityRepository,
@@ -138,7 +138,7 @@ func Run() error {
 			return fmt.Errorf("生成本地模型网关凭据失败: %w", err)
 		}
 		localToken := hex.EncodeToString(tokenBytes[:])
-		gateway, err := service.NewAIForceClaudeGateway(cfg.AI.Model, cfg.AI.UUAPID, localToken, thirdPartyAPIKeyRepository, apiKeyBox)
+		gateway, err := service.NewAIForceClaudeGateway(cfg.AI.Model, cfg.AI.UUAPID, localToken, cfg.AI.PlatformHost, thirdPartyAPIKeyRepository, apiKeyBox)
 		if err != nil {
 			return fmt.Errorf("初始化 AI Force 本地协议适配器失败: %w", err)
 		}

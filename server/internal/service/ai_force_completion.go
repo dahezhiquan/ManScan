@@ -37,7 +37,7 @@ func (g *AIForceClaudeGateway) complete(ctx context.Context, payloadObject map[s
 		return completion, errors.New("AI Force key unavailable")
 	}
 	platform, err := url.Parse(strings.TrimSpace(item.PlatformURL))
-	if err != nil || platform.Scheme != "https" || platform.Host != aiForceHost || platform.User != nil || platform.RawQuery != "" || platform.Fragment != "" || platform.Opaque != "" || (platform.Path != "" && platform.Path != "/" && platform.Path != "/agent-api/openai") || !strings.EqualFold(strings.TrimSpace(item.Description), AIForcePlatformDescription) {
+	if err != nil || platform.Scheme != "https" || platform.Host != g.platformHost || platform.User != nil || platform.RawQuery != "" || platform.Fragment != "" || platform.Opaque != "" || (platform.Path != "" && platform.Path != "/" && platform.Path != "/agent-api/openai") || !strings.EqualFold(strings.TrimSpace(item.Description), AIForcePlatformDescription) {
 		return completion, errors.New("AI Force key record does not match platform")
 	}
 	if g.limiter != nil {

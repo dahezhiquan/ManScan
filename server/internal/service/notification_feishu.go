@@ -10,7 +10,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -194,7 +193,7 @@ func buildScanStartedCard(style string, event ScanStartedNotification, templateC
 	return json.Marshal(payload)
 }
 
-func buildHighSeverityVulnerabilityCard(style string, event HighSeverityVulnerabilityNotification) ([]byte, error) {
+func buildHighSeverityVulnerabilityCard(style string, event HighSeverityVulnerabilityNotification, baseURL string) ([]byte, error) {
 	if !validNotificationStyle(style) {
 		return nil, errors.New("不支持的通知样式")
 	}
@@ -208,26 +207,29 @@ func buildHighSeverityVulnerabilityCard(style string, event HighSeverityVulnerab
 	if severity == "CRITICAL" {
 		titleSeverity = "严重"
 	}
-	link := "[漏洞链接](" + vulnerabilityDetailURL(vulnerability.ID) + ")"
 	plainField := func(label, value string) map[string]any {
 		return map[string]any{"tag": "div", "text": plain(label + "\n" + value)}
 	}
+	elements := []any{
+		map[string]any{"tag": "div", "text": plain("ฅ^•ﻌ•^ฅ  ManScan 小猫发现了新的漏洞")},
+		plainField("🛡 漏洞", cardText(vulnerability.VulnerabilityName, 200)),
+		plainField("🧩 模板", cardText(vulnerability.TemplateID, 160)),
+		plainField("🎯 资产", notificationAssetEndpoint(vulnerability.AssetEndpoint)),
+		plainField("📋 扫描任务", cardText(event.TaskName, 160)),
+		plainField("🕒 发现时间", vulnerability.LastFoundAt.Format(time.RFC3339)),
+		map[string]any{"tag": "hr"},
+	}
+	if baseURL != "" {
+		link := "[漏洞链接](" + baseURL + "/vulnerabilities/" + strconv.FormatInt(vulnerability.ID, 10) + ")"
+		elements = append(elements, map[string]any{"tag": "div", "text": map[string]any{"tag": "lark_md", "content": "🐾 点击查看漏洞详情 · " + link}})
+	}
+	elements = append(elements, map[string]any{"tag": "note", "elements": []any{plain("ฅ^•ﻌ•^ฅ 小猫已标记，请及时查看与处理")}})
 	card := map[string]any{
 		"msg_type": "interactive",
 		"card": map[string]any{
-			"config": map[string]any{"wide_screen_mode": true},
-			"header": map[string]any{"template": normalizeNotificationStyle(style), "title": plain("ManScan 新增" + titleSeverity + "漏洞")},
-			"elements": []any{
-				map[string]any{"tag": "div", "text": plain("ฅ^•ﻌ•^ฅ  ManScan 小猫发现了新的漏洞")},
-				plainField("🛡 漏洞", cardText(vulnerability.VulnerabilityName, 200)),
-				plainField("🧩 模板", cardText(vulnerability.TemplateID, 160)),
-				plainField("🎯 资产", notificationAssetEndpoint(vulnerability.AssetEndpoint)),
-				plainField("📋 扫描任务", cardText(event.TaskName, 160)),
-				plainField("🕒 发现时间", vulnerability.LastFoundAt.Format(time.RFC3339)),
-				map[string]any{"tag": "hr"},
-				map[string]any{"tag": "div", "text": map[string]any{"tag": "lark_md", "content": "🐾 点击查看漏洞详情 · " + link}},
-				map[string]any{"tag": "note", "elements": []any{plain("ฅ^•ﻌ•^ฅ 小猫已标记，请及时查看与处理")}},
-			},
+			"config":   map[string]any{"wide_screen_mode": true},
+			"header":   map[string]any{"template": normalizeNotificationStyle(style), "title": plain("ManScan 新增" + titleSeverity + "漏洞")},
+			"elements": elements,
 		},
 	}
 	return json.Marshal(card)
@@ -238,19 +240,6 @@ func notificationAssetEndpoint(value *string) string {
 		return "未记录"
 	}
 	return cardText(*value, 300)
-}
-
-const defaultVulnerabilityWebBaseURL = "http://manscan-zz.duxiaoman-int.com:6080"
-
-func vulnerabilityDetailURL(vulnerabilityID int64) string {
-	baseURL := defaultVulnerabilityWebBaseURL
-	if configured := strings.TrimSpace(os.Getenv("MANSCAN_PUBLIC_URL")); configured != "" {
-		parsed, err := url.Parse(configured)
-		if err == nil && (parsed.Scheme == "http" || parsed.Scheme == "https") && parsed.Host != "" && parsed.User == nil && parsed.RawQuery == "" && parsed.Fragment == "" && (parsed.Path == "" || parsed.Path == "/") {
-			baseURL = strings.TrimRight(parsed.String(), "/")
-		}
-	}
-	return baseURL + "/vulnerabilities/" + strconv.FormatInt(vulnerabilityID, 10)
 }
 
 func notificationSystemIPs() string {

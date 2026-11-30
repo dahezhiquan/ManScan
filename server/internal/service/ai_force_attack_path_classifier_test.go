@@ -27,7 +27,7 @@ func testBatchGateway(t *testing.T) *AIForceClaudeGateway {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g, err := NewAIForceClaudeGateway("test-model", "tester", "local-key", aiForceKeyRepo{&entity.ThirdPartyAPIKey{ID: 1, PlatformURL: "https://" + aiForceHost + "/", Description: "原力平台", EncryptedKey: encrypted}}, box)
+	g, err := NewAIForceClaudeGateway("test-model", "tester", "local-key", aiForceHost, aiForceKeyRepo{&entity.ThirdPartyAPIKey{ID: 1, PlatformURL: "https://" + aiForceHost + "/", Description: "原力平台", EncryptedKey: encrypted}}, box)
 	if err != nil {
 		t.Fatal(err)
 	}

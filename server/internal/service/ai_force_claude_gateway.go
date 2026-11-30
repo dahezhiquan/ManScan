@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -13,25 +14,30 @@ import (
 	"ManScan/server/internal/repository"
 )
 
-const aiForceHost = "ai-force.duxiaoman-int.com"
 const AIForcePlatformDescription = "原力平台"
 
 // AIForceClaudeGateway translates Messages text and tool calls into AI Force chat completions.
 type AIForceClaudeGateway struct {
-	model    string
-	uuapID   string
-	localKey string
-	repo     repository.ThirdPartyAPIKeyRepository
-	box      *secretbox.Box
-	client   *http.Client
-	limiter  APIKeyRateLimiter
+	model        string
+	platformHost string
+	uuapID       string
+	localKey     string
+	repo         repository.ThirdPartyAPIKeyRepository
+	box          *secretbox.Box
+	client       *http.Client
+	limiter      APIKeyRateLimiter
 }
 
-func NewAIForceClaudeGateway(model, uuapID, localKey string, repo repository.ThirdPartyAPIKeyRepository, box *secretbox.Box) (*AIForceClaudeGateway, error) {
+func NewAIForceClaudeGateway(model, uuapID, localKey, platformHost string, repo repository.ThirdPartyAPIKeyRepository, box *secretbox.Box) (*AIForceClaudeGateway, error) {
 	if strings.TrimSpace(model) == "" || strings.TrimSpace(uuapID) == "" || strings.ContainsAny(uuapID, "\r\n") || localKey == "" || repo == nil || box == nil {
 		return nil, errors.New("AI Force 配置不合法")
 	}
-	return &AIForceClaudeGateway{model: strings.TrimSpace(model), uuapID: uuapID, localKey: localKey, repo: repo, box: box, client: &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
+	platformHost = strings.TrimSpace(platformHost)
+	parsed, err := url.Parse("https://" + platformHost)
+	if err != nil || parsed.Hostname() == "" || parsed.Host != platformHost || parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return nil, errors.New("AI Force 平台主机配置不合法")
+	}
+	return &AIForceClaudeGateway{model: strings.TrimSpace(model), platformHost: platformHost, uuapID: uuapID, localKey: localKey, repo: repo, box: box, client: &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}, nil
 }
 
 func (g *AIForceClaudeGateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {

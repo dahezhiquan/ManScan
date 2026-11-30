@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,29 +18,36 @@ import (
 const defaultServerAddress = ":8686"
 
 type runtimeConfigFile struct {
-	MySQL MySQLConfig `yaml:"mysql"`
-	Auth  AuthConfig  `yaml:"auth"`
-	AI    AIConfig    `yaml:"ai"`
+	MySQL        MySQLConfig        `yaml:"mysql"`
+	Auth         AuthConfig         `yaml:"auth"`
+	AI           AIConfig           `yaml:"ai"`
+	Notification NotificationConfig `yaml:"notification"`
 }
 
 type Config struct {
-	RootDir     string
-	Address     string
-	ConfigFile  string
-	TemplateDir string
-	MySQL       MySQLConfig
-	Auth        AuthConfig
-	AI          AIConfig
+	RootDir      string
+	Address      string
+	ConfigFile   string
+	TemplateDir  string
+	MySQL        MySQLConfig
+	Auth         AuthConfig
+	AI           AIConfig
+	Notification NotificationConfig
 }
 
 // AIConfig configures the local Claude CLI adapter and its AI Force upstream.
 type AIConfig struct {
+	PlatformHost          string `yaml:"platform_host"`
 	Model                 string `yaml:"model"`
 	UUAPID                string `yaml:"uuap_id"`
 	ClaudeBinary          string `yaml:"claude_binary"`
 	AttackPathMode        string `yaml:"attack_path_mode"`
 	AttackPathConcurrency int    `yaml:"attack_path_concurrency"`
 	AttackPathBatchSize   int    `yaml:"attack_path_batch_size"`
+}
+
+type NotificationConfig struct {
+	PublicURL string `yaml:"public_url"`
 }
 
 type MySQLConfig struct {
@@ -96,6 +104,17 @@ func Load() (*Config, error) {
 	if err := fileConfig.AI.ValidateAttackPath(); err != nil {
 		return nil, err
 	}
+	if configured := strings.TrimSpace(os.Getenv("MANSCAN_PUBLIC_URL")); configured != "" {
+		fileConfig.Notification.PublicURL = configured
+	}
+	fileConfig.Notification.PublicURL = strings.TrimSpace(fileConfig.Notification.PublicURL)
+	if fileConfig.Notification.PublicURL != "" {
+		parsed, err := url.Parse(fileConfig.Notification.PublicURL)
+		if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Hostname() == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.ForceQuery || parsed.Fragment != "" || parsed.Opaque != "" || (parsed.Path != "" && parsed.Path != "/") {
+			return nil, fmt.Errorf("notification.public_url 必须是有效的 HTTP(S) origin")
+		}
+		fileConfig.Notification.PublicURL = strings.TrimRight(parsed.String(), "/")
+	}
 
 	templateDir := resolveTemplateDir(rootDir)
 	if templateDir != "" {
@@ -108,13 +127,14 @@ func Load() (*Config, error) {
 	}
 
 	return &Config{
-		RootDir:     rootDir,
-		Address:     address,
-		ConfigFile:  configFile,
-		TemplateDir: templateDir,
-		MySQL:       fileConfig.MySQL,
-		Auth:        fileConfig.Auth,
-		AI:          fileConfig.AI,
+		RootDir:      rootDir,
+		Address:      address,
+		ConfigFile:   configFile,
+		TemplateDir:  templateDir,
+		MySQL:        fileConfig.MySQL,
+		Auth:         fileConfig.Auth,
+		AI:           fileConfig.AI,
+		Notification: fileConfig.Notification,
 	}, nil
 }
 

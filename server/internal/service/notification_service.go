@@ -72,13 +72,18 @@ type notificationService struct {
 	logger             *logx.Logger
 	templates          repository.TemplateRepository
 	sender             FeishuSender
+	publicURL          string
 	queue              chan ScanStartedNotification
 	vulnerabilityQueue chan HighSeverityVulnerabilityNotification
 }
 
 // NewNotificationService creates a notification service using plaintext webhooks.
-func NewNotificationService(repo repository.NotificationRepository, templates repository.TemplateRepository, sender FeishuSender, logger *logx.Logger) NotificationService {
-	return &notificationService{repository: repo, templates: templates, sender: sender, logger: logger, queue: make(chan ScanStartedNotification, 128), vulnerabilityQueue: make(chan HighSeverityVulnerabilityNotification, 512)}
+func NewNotificationService(repo repository.NotificationRepository, templates repository.TemplateRepository, sender FeishuSender, logger *logx.Logger, publicURL ...string) NotificationService {
+	baseURL := ""
+	if len(publicURL) > 0 {
+		baseURL = publicURL[0]
+	}
+	return &notificationService{repository: repo, templates: templates, sender: sender, logger: logger, publicURL: baseURL, queue: make(chan ScanStartedNotification, 128), vulnerabilityQueue: make(chan HighSeverityVulnerabilityNotification, 512)}
 }
 
 // Create validates and stores the plaintext webhook before inserting a subscription.
@@ -322,7 +327,7 @@ func (s *notificationService) deliverHighSeverityVulnerability(ctx context.Conte
 	if s.sender == nil || !validNotificationStyle(item.Style) || !validFeishuWebhook(item.Webhook) {
 		return ErrNotificationDelivery
 	}
-	payload, err := buildHighSeverityVulnerabilityCard(item.Style, event)
+	payload, err := buildHighSeverityVulnerabilityCard(item.Style, event, s.publicURL)
 	if err != nil {
 		return ErrNotificationDelivery
 	}

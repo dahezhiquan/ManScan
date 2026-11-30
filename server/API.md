@@ -3291,7 +3291,7 @@ curl -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \
 
 ## 攻击路径识别与过滤
 
-部署前执行 docs/SQL/create_manscan_attack_path_tasks.sql。默认使用 hybrid 模式，由本地规则先分类、疑难路径再批量调用模型，无需安装 Claude CLI；可配置 ai.attack_path_mode: cli 回退到原单会话模式，此时需要支持 HTTP MCP、--bare 与 --strict-mcp-config 的 Claude CLI。服务端读取私有 config.yaml 中 ai.model、ai.uuap_id 及可选 ai.claude_binary。每次模型请求从 manscan_third_party_api_keys 中查找描述为 `原力平台` 的唯一记录，使用该记录的 `platform_url` 和 API Key；API Key 通过现有 auth.api_key_encryption_key 解密。无需在 config.yaml 中配置记录 ID、URL 或 API Key；密钥不会写入文件或 API 响应。
+部署前执行 docs/SQL/create_manscan_attack_path_tasks.sql。默认使用 hybrid 模式，由本地规则先分类、疑难路径再批量调用模型，无需安装 Claude CLI；可配置 ai.attack_path_mode: cli 回退到原单会话模式，此时需要支持 HTTP MCP、--bare 与 --strict-mcp-config 的 Claude CLI。服务端读取私有 config.yaml 中 ai.model、ai.uuap_id、ai.platform_host 及可选 ai.claude_binary。每次模型请求从 manscan_third_party_api_keys 中查找描述为 `原力平台` 的唯一记录，校验记录的 `platform_url` 主机与 ai.platform_host 一致并使用其 API Key；API Key 通过现有 auth.api_key_encryption_key 解密。无需在 config.yaml 中配置记录 ID 或 API Key；密钥不会写入文件或 API 响应。
 
 已有包含 `input_text`、`output_text` 的任务表时，停止任务服务并备份数据库后，一次性执行 `docs/SQL/alter_manscan_attack_path_tasks_file_storage.sql`，再部署当前服务；新建表只执行建表脚本。升级脚本保留已落盘结果的文件名并删除两个正文列，不迁移旧版正文；仅有数据库正文的任务需要重新上传 TXT。
 
@@ -3300,6 +3300,7 @@ curl -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \
     ai:
       model: global.anthropic.claude-sonnet-5
       uuap_id: <服务账户的UUAP-ID>
+      platform_host: ai.example.test # 替换为实际平台主机，不包含协议和路径
       attack_path_mode: hybrid
       attack_path_concurrency: 5
       attack_path_batch_size: 500
@@ -3502,7 +3503,7 @@ cli 模式单次任务执行最长 24 小时；每次 AI Force 请求最长 5 �
 
 ### 通知事件和卡片字段
 
-当前事件包括 `scan_started` 和 `high_severity_vulnerability`。`scan_started`：扫描任务已成功入库并完成运行态初始化，即将启动扫描时触发。包含 `POST /api/v1/scans` 和 `POST /api/v1/scans/:id/rescan`；恢复暂停任务不会重复发送。创建失败和参数校验失败不会发送。此处“发起”不表示主扫描子进程已经加载完模版。`high_severity_vulnerability`：扫描结果首次插入漏洞表且等级为 `high` 或 `critical` 时触发；相同 `vuln_fingerprint` 的后续命中只更新记录，不重复预警。标题按等级显示为“ManScan 新增高危漏洞”或“ManScan 新增严重漏洞”；正文保留漏洞名称、模板 ID、资产端点、扫描任务名称和发现时间，去掉等级和任务 ID，并添加可点击的“漏洞链接”。链接基址默认使用服务端配置的站点地址；可通过环境变量 `MANSCAN_PUBLIC_URL` 设置部署环境使用的前端站点 origin（仅接受 http/https origin，不含路径、查询或片段），链接路径为 `/vulnerabilities/{漏洞ID}`。
+当前事件包括 `scan_started` 和 `high_severity_vulnerability`。`scan_started`：扫描任务已成功入库并完成运行态初始化，即将启动扫描时触发。包含 `POST /api/v1/scans` 和 `POST /api/v1/scans/:id/rescan`；恢复暂停任务不会重复发送。创建失败和参数校验失败不会发送。此处“发起”不表示主扫描子进程已经加载完模版。`high_severity_vulnerability`：扫描结果首次插入漏洞表且等级为 `high` 或 `critical` 时触发；相同 `vuln_fingerprint` 的后续命中只更新记录，不重复预警。标题按等级显示为“ManScan 新增高危漏洞”或“ManScan 新增严重漏洞”；正文保留漏洞名称、模板 ID、资产端点、扫描任务名称和发现时间，去掉等级和任务 ID。私有 `config.yaml` 中的 `notification.public_url` 设置前端站点 origin（仅接受 http/https origin，不含路径、查询或片段），用于生成 `/vulnerabilities/{漏洞ID}` 链接；环境变量 `MANSCAN_PUBLIC_URL` 优先。未设置时通知不包含漏洞链接；无效配置会阻止启动。
 
 | 卡片字段 | 取值口径 |
 | --- | --- |
