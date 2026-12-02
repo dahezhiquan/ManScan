@@ -97,6 +97,9 @@ func (s *scanTaskService) runAssetDomainScreenshotCapture(ctx context.Context, r
 	}
 	capturer, err := factory(captureCtx, request)
 	if err != nil {
+		for _, target := range targets {
+			appendScreenshotTargetResult(state, target, "浏览器初始化", err)
+		}
 		return 0, len(targets), err
 	}
 	defer func() { resultErr = errors.Join(resultErr, capturer.Close()) }()
@@ -109,10 +112,13 @@ func (s *scanTaskService) runAssetDomainScreenshotCapture(ctx context.Context, r
 		go func() {
 			defer wg.Done()
 			for target := range jobs {
+				stage := "页面截图"
 				image, captureErr := capturer.Capture(captureCtx, target.Input)
 				if captureErr == nil {
+					stage = "截图入库"
 					captureErr = s.saveScreenshot(captureCtx, target, image, time.Now())
 				}
+				appendScreenshotTargetResult(state, target, stage, captureErr)
 				mu.Lock()
 				if captureErr == nil {
 					succeeded++
@@ -138,4 +144,38 @@ enqueue:
 		resultErr = errors.Join(resultErr, err)
 	}
 	return succeeded, failed, resultErr
+}
+
+// Emit only final per-target outcomes; success requires both capture and persistence.
+func appendScreenshotTargetResult(state *scanruntime.State, target assetDomainFingerprintTarget, stage string, err error) {
+	if state == nil {
+		return
+	}
+	domain, domainErr := normalizeAssetDomainScreenshotDomain(firstNonEmpty(target.Domain, target.Input))
+	if domainErr != nil {
+		domain = "无效域名目标"
+	}
+	if err == nil {
+		state.Append("info", scanruntime.ScreenshotTargetSucceeded, fmt.Sprintf("域名 %s 截图获取成功，已保存到数据库", domain))
+		return
+	}
+	if errors.Is(err, context.Canceled) {
+		state.Append("info", scanruntime.ScreenshotTargetSkipped, fmt.Sprintf("域名 %s 截图采集已中止（任务取消或暂停）", domain))
+		return
+	}
+	// Keep raw browser/database errors in server diagnostics, not frontend-visible logs.
+	reason := "请查看服务端日志"
+	switch {
+	case errors.Is(err, errScreenshotResourceLoad):
+		reason = "页面资源加载失败"
+	case errors.Is(err, errScreenshotBlank):
+		reason = "页面截图为空白"
+	case errors.Is(err, context.DeadlineExceeded):
+		reason = "采集超时"
+	case errors.Is(err, ErrAssetDomainScreenshotTooLarge):
+		reason = "截图超过大小限制"
+	case errors.Is(err, ErrUnsupportedAssetDomainScreenshot):
+		reason = "截图格式不受支持"
+	}
+	state.Append("error", scanruntime.ScreenshotTargetFailed, fmt.Sprintf("域名 %s 截图获取失败：%s失败，%s", domain, stage, reason))
 }

@@ -1539,11 +1539,22 @@ curl "http://127.0.0.1:8686/api/v1/scans/1"
   - `direction=forward` 用于按序向后读取增量日志，返回 `seq > offset` 的事件；`next_offset` 表示本次已处理的最大 `seq`，下一次请求可直接作为 `offset` 传回。
   - `direction=before` 用于向前翻旧日志，返回 `seq < offset` 的最近一页可见事件；当 `offset=0` 时返回当前尾部最近一页；`next_offset` 表示本页最早可见事件的 `seq`，下一次请求可直接作为 `offset` 继续翻更早日志。
   - 运行中任务也支持 `direction=before`，可用于浏览器刷新后从尾部向前回补历史日志。
-  - 扫描执行失败时，原始日志中的 `level=error`、`type=task_failed` 事件包含失败阶段和返回的原因，例如 `扫描任务执行失败: 扫描子进程退出异常: exit status 7`；结束时的 `progress.last_message` 保留该失败摘要。日志查询接口过滤 `warn/error` 事件，扫描器错误详情也不会覆盖运行中的 `progress.last_message`。
+  - 扫描执行失败时，原始日志中的 `level=error`、`type=task_failed` 事件包含失败阶段和返回的原因，例如 `扫描任务执行失败: 扫描子进程退出异常: exit status 7`；结束时的 `progress.last_message` 保留该失败摘要。日志查询接口默认过滤 `warn/error` 事件，唯一例外是下述逐目标截图失败事件；扫描器错误详情也不会覆盖运行中的 `progress.last_message`。
   - 扫描器错误会同时写入任务原始日志和服务端结构化日志，后者的 `msg` 为 `scan task scanner error`，通过 `task_id` 关联任务，`event_type` 标识来源，`diagnostic` 保存具体报错。支持 stdout/stderr 中的错误级别消息、无标准前缀的 stderr（例如编译错误、panic 堆栈）和 `error.log` 中的扫描请求错误。原始日志可通过下载接口获取；历史任务不会补写服务端诊断日志。
   - `result` 类型事件可能包含 `tags`、`result_key`、`template_id`、`severity` 字段：`tags` 用于记录该命中结果的模板标签；`result_key` 为后端生成的不透明结构化去重键，前端只应作为稳定标识使用，不应解析其内部格式；`template_id` 和 `severity` 分别表示命中模板 ID 与严重级别。
   - 目标命中 `exclude_targets` 禁扫规则时，会在任何前置探测前产生 `level=info`、`type=target_excluded` 的事件，`message` 包含被跳过的目标和首次命中的规则。被排除目标不参与扫描前 HTTP/Wappalyzer 探测、截图采集或主扫描；全部目标被排除时跳过执行并将实际插件数量设为 `0`。
   - 当任务开启 `matcher_status` 时，模板匹配失败会以 `level=info`、`type=match_failure` 输出为调试日志；这类事件不计入 `progress.matched`，不写入漏洞结果。
+  - 截图阶段每个目标完成后立即输出最终结果，无须等待其他目标完成。以下事件在增量查询、历史分页和 SSE 中均可见，`message` 包含域名和端口，不包含图片 Base64；不会改变漏洞命中数、扫描请求错误数或任务状态。
+
+| `type` | `level` | 触发条件与消息示例 | 展示规则 |
+| --- | --- | --- | --- |
+| `asset_domain_screenshot_target_succeeded` | `info` | 截图与入库均成功：`域名 app.example.test:443 截图获取成功，已保存到数据库` | 绿色背景 |
+| `asset_domain_screenshot_target_failed` | `error` | 浏览器初始化、最终采集或入库失败：`域名 app.example.test:443 截图获取失败：页面截图失败，页面截图为空白` | 红色背景 |
+| `asset_domain_screenshot_target_skipped` | `info` | 正在处理的目标因取消或暂停中止：`域名 app.example.test:443 截图采集已中止（任务取消或暂停）` | 普通背景，不标为失败 |
+
+浏览器初始化失败时，为本批所有目标分别输出失败事件；单目标重试期间不输出最终失败，重试结束后仅记录一次最终结果。数据库失败不会输出成功事件。取消后尚未分派的目标不产生采集结果事件。对外失败原因使用固定描述，浏览器/数据库原始异常仍由原有服务端日志记录。旧任务不会补写逐目标截图结果。
+
+前端通过 `ScanTaskDetailPage.vue` 的 `logRowClasses` 根据 `type` 生成样式类，无须解析中文消息。`manscan-fe/src/styles/scans.css` 与 `src/styles/dark-mode.css` 已分别配置截图成功绿色背景、截图失败红色背景，适配经典手绘和深邃沉稳的明亮/暗夜模式；中止事件保持普通日志样式。文字消息同时保留成功/失败说明，不单靠颜色表达状态。
 
 - 错误码说明：
   - `40001`：任务 ID、`offset`、`limit` 或 `direction` 非法
@@ -1578,7 +1589,7 @@ curl "http://127.0.0.1:8686/api/v1/scans/1/logs?direction=before&offset=0&limit=
   - `result` 类型事件中的 `event.result_key` 为后端生成的不透明结构化去重键，历史统计恢复、实时日志去重和续传补发均以该字段为准；`event.template_id` 与 `event.severity` 用于结构化统计分类。
   - 开启 `matcher_status` 后产生的 `match_failure` 事件只用于展示匹配失败调试信息，不会触发漏洞命中统计刷新
   - 任务结束后发送 `complete`
-  - SSE 过滤 `warn/error` 事件，包括 `task_failed`，不推送扫描器具体报错；`complete` 消息不包含诊断详情。扫描执行失败后，可通过任务详情或日志查询接口的 `progress.last_message` 获取失败阶段及退出原因摘要；扫描器诊断详情只记录在服务端日志与任务原始日志中。
+  - SSE 默认过滤 `warn/error` 事件，包括 `task_failed`，不推送扫描器具体报错；唯一例外是 `level=error`、`type=asset_domain_screenshot_target_failed`，其消息只包含域名、失败阶段和固定原因描述。逐目标截图成功、失败、中止事件与日志查询接口采用相同格式和背景色规则，补发和实时推送均保留。`complete` 消息不包含诊断详情。扫描执行失败后，可通过任务详情或日志查询接口的 `progress.last_message` 获取失败阶段及退出原因摘要；扫描器诊断详情只记录在服务端日志与任务原始日志中。
 
 - `snapshot` 示例：
 

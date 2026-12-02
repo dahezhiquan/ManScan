@@ -50,6 +50,12 @@ baseurl=http://nginx.org/packages/centos/7/$basearch/
 yum install -y nginx
 ```
 
+3、ManSacn 截图识别功能，为了防止部署的机器不兼容 ManScan 自带的缓存 chromium，可自行安装 chromium ，并在扫描任务发起的时候开启【使用系统 Chrome】
+
+```bash
+yum install -y chromium
+```
+
 
 ### 模版部署
 

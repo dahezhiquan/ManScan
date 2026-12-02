@@ -20,6 +20,10 @@ const (
 	MaxLogPageSize     = 1000
 	MaxSubscribers     = 32
 
+	ScreenshotTargetSucceeded = "asset_domain_screenshot_target_succeeded"
+	ScreenshotTargetFailed    = "asset_domain_screenshot_target_failed"
+	ScreenshotTargetSkipped   = "asset_domain_screenshot_target_skipped"
+
 	automaticFingerprintCompletedMessage         = "已完成自动指纹识别："
 	automaticVulnerabilityTemplatesLoadedMessage = "已加载漏洞模版数量："
 )
@@ -1679,6 +1683,10 @@ func removeIndexedFrontendEvent(events []TaskLogEvent, indexedResults map[string
 
 func ShouldHideFrontendLogEvent(event TaskLogEvent) bool {
 	level := strings.TrimSpace(event.Level)
+	// These errors are user-facing outcomes with sanitized reasons, not raw diagnostics.
+	if strings.EqualFold(level, "error") && event.Type == ScreenshotTargetFailed {
+		return false
+	}
 	if strings.EqualFold(level, "warn") || strings.EqualFold(level, "error") {
 		return true
 	}
