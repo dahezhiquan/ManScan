@@ -10,6 +10,8 @@ type AssetDomainScreenshot struct {
 	ContentType string    `gorm:"column:content_type;type:varchar(32);not null"`
 	ImageSize   int64     `gorm:"column:image_size;not null"`
 	ImageBase64 string    `gorm:"column:image_base64;type:longtext;not null"`
+	// Legacy rows remain NULL; new captures use a domain-and-content digest for atomic deduplication.
+	DedupKey *string `gorm:"column:dedup_key;type:char(64);uniqueIndex:uk_screenshot_dedup" json:"-"`
 }
 
 // TableName returns the screenshot history table.

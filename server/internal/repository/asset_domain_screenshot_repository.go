@@ -2,10 +2,14 @@ package repository
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 
 	"ManScan/server/internal/model/dto"
 	"ManScan/server/internal/model/entity"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // AssetDomainScreenshotRepository persists screenshots and reads their history.
@@ -48,9 +52,56 @@ func (r *assetDomainScreenshotRepository) Migrate(ctx context.Context) error {
 	return nil
 }
 
-// Create appends a capture without overwriting earlier screenshots.
+// Create inserts new content or refreshes the latest capture time of identical content.
 func (r *assetDomainScreenshotRepository) Create(ctx context.Context, item *entity.AssetDomainScreenshot) error {
-	return r.db.WithContext(ctx).Create(item).Error
+	db := r.db.WithContext(ctx)
+	// Preserve existing IDs and images without rewriting or deleting legacy history.
+	legacyQuery := db.Select("id").Where("domain = ? AND dedup_key IS NULL", item.Domain)
+	if db.Dialector.Name() == "mysql" {
+		// Base64 is case sensitive, even if an older table uses a case-insensitive collation.
+		legacyQuery = legacyQuery.Where("BINARY domain = ? AND BINARY image_base64 = ?", item.Domain, item.ImageBase64)
+	} else {
+		legacyQuery = legacyQuery.Where("image_base64 = ?", item.ImageBase64)
+	}
+	var stored entity.AssetDomainScreenshot
+	err := legacyQuery.Order("id ASC").Take(&stored).Error
+	if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+		return err
+	}
+	// A slower concurrent capture must not move the last capture timestamp backwards.
+	capturedAt := gorm.Expr("CASE WHEN captured_at < ? THEN ? ELSE captured_at END", item.CapturedAt, item.CapturedAt)
+	if err == nil {
+		if err := db.Model(&entity.AssetDomainScreenshot{}).Where("id = ?", stored.ID).UpdateColumn("captured_at", capturedAt).Error; err != nil {
+			return err
+		}
+		if err := db.Select("id", "captured_at").First(&stored, stored.ID).Error; err != nil {
+			return err
+		}
+		item.ID, item.CapturedAt, item.DedupKey = stored.ID, stored.CapturedAt, nil
+		return nil
+	}
+
+	domainDigest := sha256.Sum256([]byte(item.Domain))
+	imageDigest := sha256.Sum256([]byte(item.ImageBase64))
+	var identity [sha256.Size * 2]byte
+	copy(identity[:sha256.Size], domainDigest[:])
+	copy(identity[sha256.Size:], imageDigest[:])
+	digest := sha256.Sum256(identity[:])
+	key := hex.EncodeToString(digest[:])
+	record := *item
+	record.ID, record.DedupKey = 0, &key
+	if err := db.Clauses(clause.OnConflict{
+		Columns:   []clause.Column{{Name: "dedup_key"}},
+		DoUpdates: clause.Assignments(map[string]interface{}{"captured_at": capturedAt}),
+	}).Create(&record).Error; err != nil {
+		return err
+	}
+	// MySQL and SQLite differ in the ID returned by an upsert; read the stable ID explicitly.
+	if err := db.Select("id", "captured_at").Where("dedup_key = ?", key).Take(&stored).Error; err != nil {
+		return err
+	}
+	item.ID, item.CapturedAt, item.DedupKey = stored.ID, stored.CapturedAt, &key
+	return nil
 }
 
 // FindByID reads the image content for one capture.

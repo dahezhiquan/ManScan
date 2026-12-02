@@ -1062,7 +1062,9 @@ IPv4 末段范围支持 `192.0.2.161-190`，按升序展开为 `.161` 到 `.190`
 
 独立截图功能部署还需执行 `docs/SQL/alter_manscan_scan_tasks_add_preflight_screenshot.sql`；历史任务默认不截图。
 
-截图采集完成后，图片以标准 Base64 写入 MySQL 表 `manscan_asset_domain_screenshots`，保存域名端点、采集完成时间（微秒精度）、图片 MIME 类型和原始大小；同一域名每次采集追加历史记录。服务启动时自动创建/迁移此表，并删除旧截图表的 `file_name` 和域名资产表的 `screenshot_path` 列（保留图片 Base64 和其他资产字段），也可提前执行 `server/sql/create_manscan_asset_domain_screenshots.sql`。数据库账号需有建表/迁移权限（或由管理员预先建好匹配的表）；如保存接近 20 MiB 的图片，Base64 约为 26.7 MiB，MySQL `max_allowed_packet` 应覆盖编码后的单条记录，建议至少 64 MiB。
+截图采集完成后，图片以标准 Base64 写入 MySQL 表 `manscan_asset_domain_screenshots`，保存域名端点、最近采集完成时间（微秒精度）、图片 MIME 类型和原始大小。同一归一化 `domain` 的 Base64 与任一历史图片完全相同时，保留原记录 `id`，只更新 `captured_at`；内容不同才新增记录，不同域名或端口之间不合并。先后采集 A、B、A 时，第三次更新 A 的时间，历史条数仍为 2。并发或乱序写入时保留较新的采集时间，相同内容再次采集仍计为截图成功。
+
+服务启动时自动创建/迁移此表，新增内部可空字段 `dedup_key CHAR(64)` 及唯一索引 `uk_screenshot_dedup`；新记录按域名和 Base64 的 SHA-256 摘要生成去重键，通过原子 upsert 避免并发重复写入。旧记录的去重键保持 NULL，按域名和大小写敏感的 Base64 精确比较后更新时间；如旧数据已有相同内容的重复行，固定更新 ID 最小的一条，不额外插入，也不自动删除其他历史数据。迁移同时删除旧截图表的 `file_name` 和域名资产表的 `screenshot_path` 列，保留图片 Base64 和其他资产字段。数据库账号需有建表/迁移权限（或由管理员预先建好匹配的表）；如保存接近 20 MiB 的图片，Base64 约为 26.7 MiB，MySQL `max_allowed_packet` 应覆盖编码后的单条记录，建议至少 64 MiB。
 
 截图阶段直接通过浏览器截图接口获得 PNG 字节，在内存中编码并入库，不再调用落盘截图模板，也不生成图片文件、截图目标文件或截图专用错误日志。入库失败记录 warning 并继续扫描，不回退本地保存；只有成功入库才计入截图成功数量。浏览器按 `headless_bulk_size` 控制并发，继续支持 `page_timeout`、自定义请求头、代理、已安装 Chrome、浏览器启动参数和 CDP 端点。浏览器自身可能使用临时配置和缓存，这不包含截图图片。已有磁盘图片不会自动导入或删除。
 
@@ -2833,7 +2835,7 @@ curl -X PATCH "http://127.0.0.1:8686/api/v1/host-assets/manual-note" \
 
 - 说明：
   - 从 MySQL `manscan_asset_domain_screenshots` 查询，按归一化后的 `domain` 精确匹配；URL 输入提取主机和端口，HTTP/HTTPS 无显式端口时分别使用 80/443。
-  - `captured_at` 为完整采集完成时间，采用 RFC3339 格式；`captured_date` 继续返回 `YYYY-MM-DD` 兼容原调用方。
+  - `captured_at` 为这张图片最近一次采集完成时间，采用 RFC3339 格式；`captured_date` 为该时间对应的 `YYYY-MM-DD`，兼容原调用方。同一域名再次采集到完全相同的 Base64 时，保留原 `id` 并更新时间。
   - 按 `captured_at DESC, id DESC` 选择最新截图；`id` 为唯一截图记录 ID，不包含文件名或本地路径。
   - `image_base64` 是不带 Data URL 前缀的标准 Base64；前端展示时可按 `data:<content_type>;base64,<image_base64>` 组装。
   - 入库前检查图片内容为 PNG、JPEG 或 WebP，单张原图最大 20 MiB；图片来自浏览器返回的内存字节。
@@ -2898,6 +2900,7 @@ curl -G "http://127.0.0.1:8686/api/v1/domain-assets/screenshots/latest" \
 
 - 说明：
   - 截图按 `captured_at` 倒序返回；采集时间相同时按记录 `id` 倒序返回。
+  - 同一域名采集到相同 Base64 时不增加历史条数，只更新已有图片的 `captured_at`，因此旧 `id` 可能重新排到列表首位；`captured_date` 随时间更新。不同内容保留不同记录，旧版已存在的重复行不会自动清理。内部去重字段不包含在接口响应中。
   - 没有历史截图或页码超过总页数时返回成功响应，`items` 为空数组。
   - 每页图片原始内容总量最大为 64 MiB；超过限制时返回 `50001`，调用方可减小 `page_size` 后重试。
   - 每个 `items` 元素的字段及域名匹配规则与最新截图接口一致；先查询分页元信息并检查总大小，再读取 Base64 内容。

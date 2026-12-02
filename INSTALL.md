@@ -54,6 +54,8 @@ yum install -y nginx
 
 ```bash
 yum install -y chromium
+# 安装中文字体，否则页面截图无法识别中文
+yum install -y fontconfig wqy-microhei-fonts wqy-zenhei-fonts
 ```
 
 
