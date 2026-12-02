@@ -66,21 +66,22 @@ const (
 )
 
 type scanTaskService struct {
-	notifier                ScanStartNotifier
-	repository              repository.ScanTaskRepository
-	vulnerabilityRepository repository.VulnerabilityRepository
-	assetDomainRepository   repository.AssetDomainRepository
-	assetHostRepository     repository.AssetHostRepository
-	assetHostPortRepository repository.AssetHostPortRepository
-	templateRepository      repository.TemplateRepository
-	logger                  *logx.Logger
-	rootDir                 string
-	runtimeDir              string
+	notifier                  ScanStartNotifier
+	repository                repository.ScanTaskRepository
+	vulnerabilityRepository   repository.VulnerabilityRepository
+	assetDomainRepository     repository.AssetDomainRepository
+	screenshotRepository      repository.AssetDomainScreenshotRepository
+	screenshotCapturerFactory func(context.Context, dto.CreateScanTaskRequest) (ScreenshotCapturer, error)
+	assetHostRepository       repository.AssetHostRepository
+	assetHostPortRepository   repository.AssetHostPortRepository
+	templateRepository        repository.TemplateRepository
+	logger                    *logx.Logger
+	rootDir                   string
+	runtimeDir                string
 
-	mu           sync.RWMutex
-	screenshotMu sync.Mutex
-	states       map[int64]*scanTaskRuntime
-	taskRunner   func(taskID int64, plan *normalizedTaskRequest, runtime *scanTaskRuntime)
+	mu         sync.RWMutex
+	states     map[int64]*scanTaskRuntime
+	taskRunner func(taskID int64, plan *normalizedTaskRequest, runtime *scanTaskRuntime)
 }
 
 type normalizedTaskRequest struct {
@@ -109,6 +110,7 @@ func NewScanTaskService(
 	repo repository.ScanTaskRepository,
 	vulnerabilityRepo repository.VulnerabilityRepository,
 	assetDomainRepo repository.AssetDomainRepository,
+	screenshotRepo repository.AssetDomainScreenshotRepository,
 	assetHostRepo repository.AssetHostRepository,
 	assetHostPortRepo repository.AssetHostPortRepository,
 	templateRepo repository.TemplateRepository,
@@ -124,17 +126,19 @@ func NewScanTaskService(
 		notifier = notifiers[0]
 	}
 	return &scanTaskService{
-		notifier:                notifier,
-		repository:              repo,
-		vulnerabilityRepository: vulnerabilityRepo,
-		assetDomainRepository:   assetDomainRepo,
-		assetHostRepository:     assetHostRepo,
-		assetHostPortRepository: assetHostPortRepo,
-		templateRepository:      templateRepo,
-		logger:                  logger,
-		rootDir:                 rootDir,
-		runtimeDir:              runtimeDir,
-		states:                  make(map[int64]*scanTaskRuntime),
+		notifier:                  notifier,
+		repository:                repo,
+		vulnerabilityRepository:   vulnerabilityRepo,
+		assetDomainRepository:     assetDomainRepo,
+		screenshotRepository:      screenshotRepo,
+		screenshotCapturerFactory: NewBrowserScreenshotCapturer,
+		assetHostRepository:       assetHostRepo,
+		assetHostPortRepository:   assetHostPortRepo,
+		templateRepository:        templateRepo,
+		logger:                    logger,
+		rootDir:                   rootDir,
+		runtimeDir:                runtimeDir,
+		states:                    make(map[int64]*scanTaskRuntime),
 	}
 }
 
@@ -309,6 +313,7 @@ func (s *scanTaskService) createFromNormalizedPlan(ctx context.Context, plan *no
 		Description: derefString(task.Description),
 		Status:      task.Status,
 		CreatedBy:   task.CreatedBy,
+		TargetCount: len(plan.CollectedTargets),
 	}, nil
 }
 
@@ -1416,10 +1421,14 @@ func (s *scanTaskService) releaseDeletedRuntime(taskID int64) {
 }
 
 func normalizeCreateTaskRequest(request dto.CreateScanTaskRequest) (*normalizedTaskRequest, error) {
-	collectedTargets := collectTargets(request.Targets, request.InlineTargetsList)
+	collectedTargets, err := collectTargets(request.Targets, request.InlineTargetsList)
+	if err != nil {
+		return nil, err
+	}
 	if len(collectedTargets) == 0 {
 		return nil, fmt.Errorf("targets 或 inline_targets_list 至少提供一个目标")
 	}
+	request.Targets = collectedTargets
 
 	name := strings.TrimSpace(request.Name)
 	if name == "" {
@@ -1639,7 +1648,7 @@ func normalizedTaskRequestFromTask(task *entity.ScanTask) (*normalizedTaskReques
 	return normalizeCreateTaskRequest(request)
 }
 
-func collectTargets(targets []string, inline string) []string {
+func collectTargets(targets []string, inline string) ([]string, error) {
 	result := make([]string, 0, len(targets)+8)
 	seen := make(map[string]struct{})
 
@@ -1654,31 +1663,46 @@ func collectTargets(targets []string, inline string) []string {
 		result = append(result, value)
 	}
 	seenNetworks := make(map[string]struct{})
-	appendTarget := func(value string) {
+	appendTarget := func(value string) error {
 		value = normalizeTarget(value)
 		if _, network, err := net.ParseCIDR(value); err == nil {
 			cidr := network.String()
 			if _, ok := seenNetworks[cidr]; ok {
-				return
+				return nil
 			}
 			seenNetworks[cidr] = struct{}{}
 			// Expand before exclusions and preflight so every stage uses individual IPs.
 			for _, ip := range expand.CIDR(cidr) {
 				appendUnique(ip)
 			}
-			return
+			return nil
+		}
+		ips, err := expandIPv4LastOctetRange(value)
+		if err != nil {
+			return err
+		}
+		if ips != nil {
+			for _, ip := range ips {
+				appendUnique(ip)
+			}
+			return nil
 		}
 		appendUnique(value)
+		return nil
 	}
 
 	for _, target := range targets {
-		appendTarget(target)
+		if err := appendTarget(target); err != nil {
+			return nil, err
+		}
 	}
 	for _, line := range strings.Split(inline, "\n") {
-		appendTarget(line)
+		if err := appendTarget(line); err != nil {
+			return nil, err
+		}
 	}
 
-	return result
+	return result, nil
 }
 
 func normalizeTarget(value string) string {

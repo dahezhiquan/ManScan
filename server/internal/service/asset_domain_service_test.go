@@ -129,8 +129,8 @@ func TestAssetDomainServiceLatestScreenshotBuildsResponse(t *testing.T) {
 	capturedDate := time.Date(2026, 10, 15, 0, 0, 0, 0, time.UTC)
 	screenshotRepository := &assetDomainScreenshotRepositoryStub{
 		latest: &repository.AssetDomainScreenshotRecord{
-			Domain: "http://app.example.com", CapturedDate: capturedDate, FileName: "http:__app.example.com_20261015.png",
-			ContentType: "image/png", Image: []byte("image"),
+			Domain: "http://app.example.com", CapturedAt: capturedDate,
+			ContentType: "image/png", ImageBase64: base64.StdEncoding.EncodeToString([]byte("image")), ImageSize: 5,
 		},
 	}
 	assetService := NewAssetDomainService(nil, screenshotRepository)
@@ -139,10 +139,10 @@ func TestAssetDomainServiceLatestScreenshotBuildsResponse(t *testing.T) {
 	if err != nil {
 		t.Fatalf("LatestScreenshot() error = %v", err)
 	}
-	if screenshotRepository.latestDomain != "http://app.example.com" {
+	if screenshotRepository.latestDomain != "app.example.com:80" {
 		t.Fatalf("Latest() domain = %q, want trimmed domain", screenshotRepository.latestDomain)
 	}
-	if item.CapturedDate != "2026-10-15" || item.ContentType != "image/png" {
+	if item.CapturedDate != "2026-10-15" || item.CapturedAt != capturedDate.Format(time.RFC3339Nano) || item.ContentType != "image/png" {
 		t.Fatalf("item metadata = %+v, want capture date and content type", item)
 	}
 	if item.ImageBase64 != base64.StdEncoding.EncodeToString([]byte("image")) {
@@ -157,8 +157,8 @@ func TestAssetDomainServiceListScreenshotsAndValidation(t *testing.T) {
 		page: &dto.PageResult[repository.AssetDomainScreenshotRecord]{
 			Page: 1, PageSize: 10, Total: 1, TotalPages: 1,
 			Items: []repository.AssetDomainScreenshotRecord{{
-				Domain: "app.example.com", CapturedDate: time.Date(2026, 10, 14, 0, 0, 0, 0, time.UTC),
-				FileName: "app.example.com_20261014.png", ContentType: "image/png", Image: []byte("history"),
+				Domain: "app.example.com", CapturedAt: time.Date(2026, 10, 14, 0, 0, 0, 0, time.UTC),
+				ContentType: "image/png", ImageBase64: base64.StdEncoding.EncodeToString([]byte("history")), ImageSize: 7,
 			}},
 		},
 	}
@@ -184,6 +184,9 @@ type assetDomainScreenshotRepositoryStub struct {
 	latest       *repository.AssetDomainScreenshotRecord
 	latestErr    error
 	latestDomain string
+	created      []entity.AssetDomainScreenshot
+	createErr    error
+	findCalls    int
 	page         *dto.PageResult[repository.AssetDomainScreenshotRecord]
 	listErr      error
 }
@@ -195,4 +198,36 @@ func (s *assetDomainScreenshotRepositoryStub) Latest(_ context.Context, domain s
 
 func (s *assetDomainScreenshotRepositoryStub) List(_ context.Context, _ string, _, _ int) (*dto.PageResult[repository.AssetDomainScreenshotRecord], error) {
 	return s.page, s.listErr
+}
+
+func (s *assetDomainScreenshotRepositoryStub) Migrate(context.Context) error { return nil }
+
+func (s *assetDomainScreenshotRepositoryStub) Create(_ context.Context, item *entity.AssetDomainScreenshot) error {
+	if s.createErr != nil {
+		return s.createErr
+	}
+	s.created = append(s.created, *item)
+	return nil
+}
+
+func (s *assetDomainScreenshotRepositoryStub) FindByID(_ context.Context, id int64) (*repository.AssetDomainScreenshotRecord, error) {
+	s.findCalls++
+	for _, item := range s.page.Items {
+		if item.ID == id {
+			return &item, nil
+		}
+	}
+	return nil, errors.New("missing test screenshot")
+}
+
+func TestAssetDomainScreenshotPageLimitBeforeLoadingImages(t *testing.T) {
+	t.Parallel()
+	stub := &assetDomainScreenshotRepositoryStub{page: &dto.PageResult[repository.AssetDomainScreenshotRecord]{Items: make([]repository.AssetDomainScreenshotRecord, 4)}}
+	for i := range stub.page.Items {
+		stub.page.Items[i].ImageSize = maxAssetDomainScreenshotSize
+	}
+	_, err := NewAssetDomainService(nil, stub).ListScreenshots(context.Background(), dto.ListAssetDomainScreenshotsQuery{Domain: "app.example.test:443"})
+	if !errors.Is(err, ErrAssetDomainScreenshotPageTooLarge) || stub.findCalls != 0 {
+		t.Fatalf("err=%v image reads=%d", err, stub.findCalls)
+	}
 }

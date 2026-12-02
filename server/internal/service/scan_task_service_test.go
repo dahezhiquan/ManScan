@@ -23,7 +23,7 @@ import (
 func TestCollectTargetsNormalizesTrailingSlash(t *testing.T) {
 	t.Parallel()
 
-	targets := collectTargets(
+	targets, err := collectTargets(
 		[]string{
 			" http://10.10.11.65:8889/ ",
 			"http://10.10.11.65:8889",
@@ -32,6 +32,9 @@ func TestCollectTargetsNormalizesTrailingSlash(t *testing.T) {
 		},
 		"http://10.10.11.65:8889/\nhttps://example.com/api/\n\n",
 	)
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	expected := []string{
 		"http://10.10.11.65:8889",

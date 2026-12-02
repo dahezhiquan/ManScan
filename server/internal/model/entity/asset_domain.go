@@ -15,7 +15,6 @@ type AssetDomain struct {
 	HasAdmin       *bool      `gorm:"column:has_admin"`
 	HasUCLogin     *bool      `gorm:"column:has_uc_login"`
 	HasBaiduLogin  *bool      `gorm:"column:has_baidu_login"`
-	ScreenshotPath *string    `gorm:"column:screenshot_path"`
 	ManualNote     *string    `gorm:"column:manual_note"`
 	HTTPStatusCode *uint      `gorm:"column:http_status_code"`
 	Request        *string    `gorm:"column:request"`

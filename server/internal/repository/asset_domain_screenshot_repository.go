@@ -2,253 +2,91 @@ package repository
 
 import (
 	"context"
-	"errors"
-	"fmt"
-	"io"
-	"net/http"
-	"os"
-	"path/filepath"
-	"sort"
-	"strconv"
-	"strings"
-	"time"
 
 	"ManScan/server/internal/model/dto"
+	"ManScan/server/internal/model/entity"
+	"gorm.io/gorm"
 )
 
-const (
-	maxAssetDomainScreenshotSize      = 20 << 20
-	maxAssetDomainScreenshotPageBytes = 64 << 20
-)
-
-var (
-	ErrAssetDomainScreenshotNotFound     = errors.New("域名资产截图不存在")
-	ErrAssetDomainScreenshotTooLarge     = errors.New("域名资产截图文件过大")
-	ErrAssetDomainScreenshotPageTooLarge = errors.New("域名资产截图分页数据过大")
-	ErrUnsupportedAssetDomainScreenshot  = errors.New("域名资产截图格式不受支持")
-)
-
-// AssetDomainScreenshotRepository reads domain asset screenshots from storage.
+// AssetDomainScreenshotRepository persists screenshots and reads their history.
 type AssetDomainScreenshotRepository interface {
+	Migrate(ctx context.Context) error
+	Create(ctx context.Context, item *entity.AssetDomainScreenshot) error
+	FindByID(ctx context.Context, id int64) (*AssetDomainScreenshotRecord, error)
 	Latest(ctx context.Context, domain string) (*AssetDomainScreenshotRecord, error)
 	List(ctx context.Context, domain string, page, pageSize int) (*dto.PageResult[AssetDomainScreenshotRecord], error)
 }
 
-// AssetDomainScreenshotRecord contains a screenshot read from storage.
-type AssetDomainScreenshotRecord struct {
-	Domain       string
-	CapturedDate time.Time
-	FileName     string
-	ContentType  string
-	Image        []byte
+// AssetDomainScreenshotRecord contains stored image data and capture metadata.
+type AssetDomainScreenshotRecord = entity.AssetDomainScreenshot
+
+type assetDomainScreenshotRepository struct{ db *gorm.DB }
+
+// NewAssetDomainScreenshotRepository creates a database screenshot repository.
+func NewAssetDomainScreenshotRepository(db *gorm.DB) AssetDomainScreenshotRepository {
+	return &assetDomainScreenshotRepository{db: db}
 }
 
-type assetDomainScreenshotRepository struct {
-	directory string
+// Migrate initializes only the screenshot table.
+func (r *assetDomainScreenshotRepository) Migrate(ctx context.Context) error {
+	db := r.db.WithContext(ctx)
+	if db.Dialector.Name() == "mysql" {
+		db = db.Set("gorm:table_options", "ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin")
+	}
+	if err := db.AutoMigrate(&entity.AssetDomainScreenshot{}); err != nil {
+		return err
+	}
+	// Earlier versions required a filename even though images now live only in MySQL.
+	if db.Migrator().HasColumn(&entity.AssetDomainScreenshot{}, "file_name") {
+		if err := db.Migrator().DropColumn(&entity.AssetDomainScreenshot{}, "file_name"); err != nil {
+			return err
+		}
+	}
+	if db.Migrator().HasTable(&entity.AssetDomain{}) && db.Migrator().HasColumn(&entity.AssetDomain{}, "screenshot_path") {
+		return db.Migrator().DropColumn(&entity.AssetDomain{}, "screenshot_path")
+	}
+	return nil
 }
 
-type assetDomainScreenshotMetadata struct {
-	capturedDate time.Time
-	fileName     string
+// Create appends a capture without overwriting earlier screenshots.
+func (r *assetDomainScreenshotRepository) Create(ctx context.Context, item *entity.AssetDomainScreenshot) error {
+	return r.db.WithContext(ctx).Create(item).Error
 }
 
-// NewAssetDomainScreenshotRepository creates a filesystem screenshot repository.
-func NewAssetDomainScreenshotRepository(directory string) AssetDomainScreenshotRepository {
-	return &assetDomainScreenshotRepository{directory: filepath.Clean(directory)}
+// FindByID reads the image content for one capture.
+func (r *assetDomainScreenshotRepository) FindByID(ctx context.Context, id int64) (*AssetDomainScreenshotRecord, error) {
+	var item AssetDomainScreenshotRecord
+	if err := r.db.WithContext(ctx).First(&item, id).Error; err != nil {
+		return nil, err
+	}
+	return &item, nil
 }
 
-// Latest returns the newest screenshot for a domain asset.
+// Latest returns the newest capture with ID as a stable tie breaker.
 func (r *assetDomainScreenshotRepository) Latest(ctx context.Context, domain string) (*AssetDomainScreenshotRecord, error) {
-	items, err := r.listMetadata(ctx, domain)
-	if err != nil {
+	var item AssetDomainScreenshotRecord
+	if err := r.db.WithContext(ctx).Where("domain = ?", domain).Order("captured_at DESC, id DESC").First(&item).Error; err != nil {
 		return nil, err
 	}
-	if len(items) == 0 {
-		return nil, ErrAssetDomainScreenshotNotFound
-	}
-	return r.read(ctx, domain, items[0])
+	return &item, nil
 }
 
-// List returns one page of screenshots ordered by capture date descending.
+// List reads metadata only, allowing the service to bound image memory before loading content.
 func (r *assetDomainScreenshotRepository) List(ctx context.Context, domain string, page, pageSize int) (*dto.PageResult[AssetDomainScreenshotRecord], error) {
-	if page <= 0 {
-		page = 1
-	}
-	if pageSize <= 0 {
-		pageSize = 10
-	}
-
-	metadata, err := r.listMetadata(ctx, domain)
-	if err != nil {
+	query := r.db.WithContext(ctx).Model(&entity.AssetDomainScreenshot{}).Where("domain = ?", domain)
+	var total int64
+	if err := query.Count(&total).Error; err != nil {
 		return nil, err
 	}
-	total := len(metadata)
-	totalPages := 0
+	result := &dto.PageResult[AssetDomainScreenshotRecord]{Page: page, PageSize: pageSize, Total: int(total), Items: []AssetDomainScreenshotRecord{}}
 	if total > 0 {
-		totalPages = (total-1)/pageSize + 1
+		result.TotalPages = (int(total)-1)/pageSize + 1
 	}
-
-	if total == 0 || page > totalPages {
-		return &dto.PageResult[AssetDomainScreenshotRecord]{
-			Page: page, PageSize: pageSize, Total: total, TotalPages: totalPages, Items: []AssetDomainScreenshotRecord{},
-		}, nil
+	if page > result.TotalPages {
+		return result, nil
 	}
-	start := (page - 1) * pageSize
-	end := total
-	if pageSize < total-start {
-		end = start + pageSize
-	}
-	items := make([]AssetDomainScreenshotRecord, 0, end-start)
-	totalBytes := 0
-	for _, item := range metadata[start:end] {
-		record, readErr := r.read(ctx, domain, item)
-		if readErr != nil {
-			return nil, readErr
-		}
-		totalBytes += len(record.Image)
-		if totalBytes > maxAssetDomainScreenshotPageBytes {
-			return nil, ErrAssetDomainScreenshotPageTooLarge
-		}
-		items = append(items, *record)
-	}
-
-	return &dto.PageResult[AssetDomainScreenshotRecord]{
-		Page: page, PageSize: pageSize, Total: total, TotalPages: totalPages, Items: items,
-	}, nil
-}
-
-func (r *assetDomainScreenshotRepository) listMetadata(ctx context.Context, domain string) ([]assetDomainScreenshotMetadata, error) {
-	entries, err := os.ReadDir(r.directory)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return []assetDomainScreenshotMetadata{}, nil
-		}
-		return nil, fmt.Errorf("读取截图目录失败: %w", err)
-	}
-
-	prefix := strings.ReplaceAll(domain, "/", "_") + "_"
-	items := make([]assetDomainScreenshotMetadata, 0)
-	for _, entry := range entries {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if !entry.Type().IsRegular() || !strings.HasPrefix(entry.Name(), prefix) {
-			continue
-		}
-		rawExtension := filepath.Ext(entry.Name())
-		extension := strings.ToLower(rawExtension)
-		if !isSupportedScreenshotExtension(extension) {
-			continue
-		}
-		dateValue := strings.TrimSuffix(strings.TrimPrefix(entry.Name(), prefix), rawExtension)
-		capturedDate, parseErr := parseAssetDomainScreenshotCapturedAt(dateValue)
-		if parseErr != nil {
-			continue
-		}
-		items = append(items, assetDomainScreenshotMetadata{capturedDate: capturedDate, fileName: entry.Name()})
-	}
-
-	sort.Slice(items, func(i, j int) bool {
-		if items[i].capturedDate.Equal(items[j].capturedDate) {
-			return items[i].fileName > items[j].fileName
-		}
-		return items[i].capturedDate.After(items[j].capturedDate)
-	})
-	return items, nil
-}
-
-func parseAssetDomainScreenshotCapturedAt(value string) (time.Time, error) {
-	if len(value) == len("20060102") {
-		return time.ParseInLocation("20060102", value, time.Local)
-	}
-	parts := strings.Split(value, "_")
-	if len(parts) != 2 {
-		return time.Time{}, fmt.Errorf("截图时间格式不合法")
-	}
-	if _, err := strconv.ParseInt(parts[1], 10, 64); err != nil {
-		return time.Time{}, fmt.Errorf("截图任务标识不合法: %w", err)
-	}
-	return time.ParseInLocation("20060102-150405", parts[0], time.Local)
-}
-
-func (r *assetDomainScreenshotRepository) read(ctx context.Context, domain string, item assetDomainScreenshotMetadata) (*AssetDomainScreenshotRecord, error) {
-	if err := ctx.Err(); err != nil {
+	if err := query.Omit("image_base64").Order("captured_at DESC, id DESC").Offset((page - 1) * pageSize).Limit(pageSize).Find(&result.Items).Error; err != nil {
 		return nil, err
 	}
-	image, err := readAssetDomainScreenshotFile(r.directory, item.fileName)
-	if err != nil {
-		return nil, err
-	}
-	contentType := http.DetectContentType(image)
-	if !isSupportedScreenshotContentType(contentType) {
-		return nil, ErrUnsupportedAssetDomainScreenshot
-	}
-
-	return &AssetDomainScreenshotRecord{
-		Domain:       domain,
-		CapturedDate: item.capturedDate,
-		FileName:     item.fileName,
-		ContentType:  contentType,
-		Image:        image,
-	}, nil
-}
-
-func readAssetDomainScreenshotFile(directory, fileName string) (image []byte, resultErr error) {
-	root, err := os.OpenRoot(directory)
-	if err != nil {
-		return nil, fmt.Errorf("打开截图目录失败: %w", err)
-	}
-	defer func() {
-		if closeErr := root.Close(); closeErr != nil {
-			resultErr = errors.Join(resultErr, fmt.Errorf("关闭截图目录失败: %w", closeErr))
-		}
-	}()
-
-	file, err := root.Open(fileName)
-	if err != nil {
-		return nil, fmt.Errorf("打开截图文件失败: %w", err)
-	}
-	defer func() {
-		if closeErr := file.Close(); closeErr != nil {
-			resultErr = errors.Join(resultErr, fmt.Errorf("关闭截图文件失败: %w", closeErr))
-		}
-	}()
-
-	info, err := file.Stat()
-	if err != nil {
-		return nil, fmt.Errorf("读取截图文件信息失败: %w", err)
-	}
-	if !info.Mode().IsRegular() {
-		return nil, ErrUnsupportedAssetDomainScreenshot
-	}
-	if info.Size() > maxAssetDomainScreenshotSize {
-		return nil, ErrAssetDomainScreenshotTooLarge
-	}
-
-	image, err = io.ReadAll(io.LimitReader(file, maxAssetDomainScreenshotSize+1))
-	if err != nil {
-		return nil, fmt.Errorf("读取截图文件失败: %w", err)
-	}
-	if len(image) > maxAssetDomainScreenshotSize {
-		return nil, ErrAssetDomainScreenshotTooLarge
-	}
-	return image, nil
-}
-
-func isSupportedScreenshotExtension(extension string) bool {
-	switch extension {
-	case ".png", ".jpg", ".jpeg", ".webp":
-		return true
-	default:
-		return false
-	}
-}
-
-func isSupportedScreenshotContentType(contentType string) bool {
-	switch contentType {
-	case "image/png", "image/jpeg", "image/webp":
-		return true
-	default:
-		return false
-	}
+	return result, nil
 }

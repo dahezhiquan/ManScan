@@ -1019,8 +1019,8 @@ curl "http://127.0.0.1:8686/api/v1/scans?page=1&page_size=10&keyword=demo&status
 | `name`                | `string`   | 否  | 任务名称，默认自动生成        |
 | `description`         | `string`   | 否  | 任务描述               |
 | `created_by`          | `string`   | 否  | 创建人，默认 `anonymous` |
-| `targets`             | `string[]` | 否  | 目标列表，支持 IPv4/IPv6 CIDR 网段，扫描前展开为所有 IP |
-| `inline_targets_list` | `string`   | 否  | 多行目标文本，每行一个目标，同样支持 CIDR 网段 |
+| `targets`             | `string[]` | 否  | 目标列表，支持 IPv4/IPv6 CIDR 及 IPv4 末段范围（如 `192.0.2.161-190`），扫描前展开为所有 IP |
+| `inline_targets_list` | `string`   | 否  | 多行目标文本，每行一个目标，同样支持 CIDR 网段及 IPv4 末段范围 |
 | `exclude_targets`     | `string[]` | 否  | 排除目标               |
 | `tags`                | `string[]` | 否  | 模板标签过滤             |
 | `include_ids`         | `string[]` | 否  | 模板 ID 过滤           |
@@ -1048,17 +1048,26 @@ curl "http://127.0.0.1:8686/api/v1/scans?page=1&page_size=10&keyword=demo&status
 
 CIDR 网段在任务创建时先展开为全部 IP，再与其他目标合并去重；IPv4 包含网络地址和广播地址。例如 `192.0.2.0/30` 展开为 `192.0.2.0`、`192.0.2.1`、`192.0.2.2`、`192.0.2.3`，重复提交单 IP 或重叠网段不会重复扫描同一 IP。仅裸 CIDR 按网段处理，`https://example.test/24` 等 URL 仍作为 URL。展开后的 IP 分别进行禁扫过滤、前置 HTTP 存活探测、指纹识别、可选截图及主扫描，各阶段仍受对应功能开关约束；不会因此自动枚举全部端口。
 
-持久化和配置接口返回的 `targets` 为展开去重后的列表，`inline_targets_list` 保留原始文本；`target_count` 按展开去重后的目标数计算，尚未扣除禁扫目标。重新扫描和暂停恢复也使用同一展开逻辑，兼容历史配置中的 CIDR；历史已完成任务的统计不自动重算。
+IPv4 末段范围支持 `192.0.2.161-190`，按升序展开为 `.161` 到 `.190`，包含两端，共 30 个 IP；也支持单地址范围 `192.0.2.161-161` 及末段 0、255。结束末段必须不小于起始末段且不大于 255，数字范围中的非法起始 IP、倒序或越界会返回 `40001`。仅支持裸 IPv4 末段范围，不展开带协议、端口的范围或完整起止 IP 写法。范围可与 CIDR、单 IP 混合输入并统一去重，后续各阶段使用展开后的 IP。
+
+持久化和配置接口返回的 `targets` 为展开去重后的列表，`inline_targets_list` 保留原始文本；`target_count` 在创建响应、运行时、任务列表、详情和保存的结果统计中均按展开去重后的目标数计算，尚未扣除禁扫目标。重新扫描和暂停恢复也使用同一展开逻辑，兼容历史配置中的 CIDR 和 IPv4 末段范围；历史已完成任务的统计不自动重算。
 
 `preflight_fingerprint` 省略或传入 `null` 时按开启处理，显式传入 `false` 时关闭。关闭后，不再启动扫描前 HTTP/非 HTTP 主动指纹子进程；前置阶段仍进行存活探测和 Wappalyzer 被动指纹识别（仍受 `offline_http`、`disable_http_probe` 原有开关约束），并保留指纹缓存供后续复用。非自动映射任务不再为主扫描追加 `tech,detect,favicon` 指纹标签排除，用户通过模板 ID、标签、严重级别或协议条件选中的指纹模板会在主扫描中正常执行；开启前置指纹时仍排除这些模板，避免重复执行。`automatic_scan=true` 时自动映射流程及其 detection templates 保持原有行为，不受该参数影响。任务暂停恢复、重新扫描和配置获取接口均保留此参数。
 
-`screenshot_capture=true` 时，服务端在存活探测与原有前置主动指纹阶段完成后，仅对 HTTP 存活目标启动独立的 `screenshot` Headless 子阶段；通常随后继续原有主扫描。如果同时满足 `automatic_scan=false` 且没有其他模板选择条件，任务会在截图后跳过主扫描，并将 `plugin_count` 按 `screenshot` 计为 1；是否开启 `preflight_fingerprint` 只决定截图前是否执行主动指纹探测，不影响主扫描跳过判断。截图阶段不继承主扫描的自动映射、模板 ID、标签、严重级别和协议筛选。截图失败会记录 warning 并继续原有扫描，取消或暂停任务会终止截图子进程。该字段不能与 `offline_http=true` 或 `disable_http_probe=true` 同时使用。为兼容历史调用方，`include_ids` 中的 `screenshot` 会迁移为 `screenshot_capture=true` 并从持久化模板 ID 中移除。
+`screenshot_capture=true` 时，服务端在存活探测与原有前置主动指纹阶段完成后，仅对 HTTP 存活目标启动独立的浏览器内存截图阶段；通常随后继续原有主扫描。如果同时满足 `automatic_scan=false` 且没有其他模板选择条件，任务会在截图后跳过主扫描，并将 `plugin_count` 按 `screenshot` 计为 1；是否开启 `preflight_fingerprint` 只决定截图前是否执行主动指纹探测，不影响主扫描跳过判断。截图阶段不继承主扫描的自动映射、模板 ID、标签、严重级别和协议筛选。截图失败会记录 warning 并继续原有扫描，取消或暂停任务会取消正在进行的截图并关闭本任务浏览器上下文。该字段不能与 `offline_http=true` 或 `disable_http_probe=true` 同时使用。为兼容历史调用方，`include_ids` 中的 `screenshot` 会迁移为 `screenshot_capture=true` 并从持久化模板 ID 中移除。
 
 已有数据库部署需先执行 `docs/SQL/alter_manscan_scan_tasks_preflight_fingerprint.sql`，历史任务默认开启；新建数据库使用更新后的建表脚本。
 
 已有数据库部署需执行 `docs/SQL/alter_manscan_scan_tasks_add_notify_on_start.sql`，历史任务默认关闭发起通知；新建数据库使用更新后的建表脚本。
 
 独立截图功能部署还需执行 `docs/SQL/alter_manscan_scan_tasks_add_preflight_screenshot.sql`；历史任务默认不截图。
+
+截图采集完成后，图片以标准 Base64 写入 MySQL 表 `manscan_asset_domain_screenshots`，保存域名端点、采集完成时间（微秒精度）、图片 MIME 类型和原始大小；同一域名每次采集追加历史记录。服务启动时自动创建/迁移此表，并删除旧截图表的 `file_name` 和域名资产表的 `screenshot_path` 列（保留图片 Base64 和其他资产字段），也可提前执行 `server/sql/create_manscan_asset_domain_screenshots.sql`。数据库账号需有建表/迁移权限（或由管理员预先建好匹配的表）；如保存接近 20 MiB 的图片，Base64 约为 26.7 MiB，MySQL `max_allowed_packet` 应覆盖编码后的单条记录，建议至少 64 MiB。
+
+截图阶段直接通过浏览器截图接口获得 PNG 字节，在内存中编码并入库，不再调用落盘截图模板，也不生成图片文件、截图目标文件或截图专用错误日志。入库失败记录 warning 并继续扫描，不回退本地保存；只有成功入库才计入截图成功数量。浏览器按 `headless_bulk_size` 控制并发，继续支持 `page_timeout`、自定义请求头、代理、已安装 Chrome、浏览器启动参数和 CDP 端点。浏览器自身可能使用临时配置和缓存，这不包含截图图片。已有磁盘图片不会自动导入或删除。
+
+截图查询响应删除 `file_name`，增加 `id` 作为稳定的截图标识；域名资产列表、详情和 XLSX 导出删除 `screenshot_path`。前端截图组件应改用 `id` 作为列表 key/失败标识，并使用 `captured_at` 展示采集时间，不再展示文件名。当前前端仍以 `captured_date|file_name` 生成 key，同日多张截图在文件名删除后会冲突，需要在前端项目单独调整。
+
 
 - 响应格式：
 
@@ -1073,7 +1082,8 @@ CIDR 网段在任务创建时先展开为全部 IP，再与其他目标合并去
       "name": "scan-20260609-210000",
       "description": "",
       "status": "pending",
-      "created_by": "anonymous"
+      "created_by": "anonymous",
+      "target_count": 1
     },
     "log_api": "/api/v1/scans/1/logs",
     "stream": "/api/v1/scans/1/stream",
@@ -1083,7 +1093,7 @@ CIDR 网段在任务创建时先展开为全部 IP，再与其他目标合并去
 ```
 
 - 错误码说明：
-  - `40001`：目标为空、请求体非法、Interactsh 配置不合法，或截图采集与离线 HTTP/禁用 HTTP 探测冲突
+  - `40001`：目标为空、IPv4 数字范围非法、请求体非法、Interactsh 配置不合法，或截图采集与离线 HTTP/禁用 HTTP 探测冲突
   - `50001`：任务入库失败或运行时目录创建失败
 
 模板能力开关默认均为关闭。`allow_local_file_access`（对应 `-lfa`）只控制本地文件访问权限，不等同于 `enable_file_templates`；需要执行 File 模板时必须显式开启后者。Headless DAST 模板需要同时开启 `headless` 和 `dast`。启用 `project` 后，扫描前存活探测、Wappalyzer 被动指纹、扫描前主动指纹模板和主漏洞扫描都会使用同一 Project 缓存目录；未设置 `project_path` 时默认共享 `data/project`，如需任务隔离可为不同任务传入不同目录。
@@ -1103,6 +1113,14 @@ curl -X POST "http://127.0.0.1:8686/api/v1/scans" \
     "interactsh_server": "https://oast.example.internal",
     "interactsh_token": "YOUR_TASK_TOKEN"
   }'
+```
+
+IPv4 范围请求示例（范围包含 30 个 IP，单 IP 和 CIDR 均与之重叠，最终 `target_count` 为 30）：
+
+```json
+{
+  "targets": ["192.0.2.161-190", "192.0.2.170", "192.0.2.168/30"]
+}
 ```
 
 网段扫描请求示例（`192.0.2.1` 与网段重叠，展开去重后共 4 个目标，禁扫过滤后执行其中 3 个）：
@@ -2349,7 +2367,6 @@ curl -X DELETE "http://127.0.0.1:8686/api/v1/asset-config-centers/1" \
         "has_admin": false,
         "has_uc_login": true,
         "has_baidu_login": false,
-        "screenshot_path": "/screenshots/app.png",
         "manual_note": "",
         "http_status_code": 200,
         "request": "GET / HTTP/1.1\r\nHost: app.example.com\r\n\r\n",
@@ -2411,7 +2428,7 @@ curl "http://127.0.0.1:8686/api/v1/domain-assets?page=1&page_size=10&keyword=exa
 | `is_alive` | `bool` | 否 | 是否存活 |
 | `page` / `page_size` | `int` | 否 | 接收但不影响导出范围 |
 
-- 响应格式：成功返回 XLSX 附件，`Content-Type` 为 `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`，文件名为 `domain-assets-YYYYMMDD-HHMMSS.xlsx`。`domain_assets` 工作表每条匹配资产一行，按列表顺序排列，列为 `domain`、`owner`、`title`、`first_alive_at`、`last_alive_at`、`region`、`risk_level`、`has_form`、`has_upload`、`has_admin`、`has_uc_login`、`has_baidu_login`、`screenshot_path`、`manual_note`、`http_status_code`、`request`、`response`、`is_alive`、`vulnerability_count`、`critical_count`、`high_count`、`medium_count`、`low_count`、`component_count`、`service_assets`、`title_histories`。`domain` 即列表中的 `asset_address`，不重复导出；不包含主键 `id`。
+- 响应格式：成功返回 XLSX 附件，`Content-Type` 为 `application/vnd.openxmlformats-officedocument.spreadsheetml.sheet`，文件名为 `domain-assets-YYYYMMDD-HHMMSS.xlsx`。`domain_assets` 工作表每条匹配资产一行，按列表顺序排列，列为 `domain`、`owner`、`title`、`first_alive_at`、`last_alive_at`、`region`、`risk_level`、`has_form`、`has_upload`、`has_admin`、`has_uc_login`、`has_baidu_login`、`manual_note`、`http_status_code`、`request`、`response`、`is_alive`、`vulnerability_count`、`critical_count`、`high_count`、`medium_count`、`low_count`、`component_count`、`service_assets`、`title_histories`。`domain` 即列表中的 `asset_address`，不重复导出；不包含主键 `id`。
 - `service_assets` 和 `title_histories` 包含详情接口对应的完整数组，保存为 JSON 文本。统计列和 `risk_level` 使用列表接口口径；可空字段留空，时间为 RFC3339 文本。工作表沿用漏洞导出的列宽、行高、冻结首行、交替底色和长字段分段规则；超长内容存入 `large_fields` 工作表。无匹配结果时仍返回带表头的文件。
 - 错误码说明：`40001` 表示布尔筛选值非法；`50001` 表示创建文件、查询或生成 XLSX 失败，错误响应使用 `{ "code", "message", "data" }` JSON 格式。
 - 使用示例：
@@ -2448,7 +2465,6 @@ curl -H "Authorization: Bearer YOUR_ACCESS_TOKEN" -o domain-assets.xlsx "http://
     "has_admin": false,
     "has_uc_login": true,
     "has_baidu_login": false,
-    "screenshot_path": "/screenshots/app.png",
     "manual_note": "",
     "http_status_code": 200,
     "request": "GET / HTTP/1.1\r\nHost: app.example.com\r\n\r\n",
@@ -2783,7 +2799,7 @@ curl -X PATCH "http://127.0.0.1:8686/api/v1/host-assets/manual-note" \
 
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
-| `domain` | `string` | 是 | 域名资产地址，例如 `http://10.10.11.65:8889`；最多 2048 个字符且不能包含控制字符 |
+| `domain` | `string` | 是 | 域名资产地址，例如 `app.example.test:443`；兼容传入 `https://app.example.test`，会归一化为域名和端口；最多 2048 个字符且不能包含控制字符 |
 
 - 响应格式：
 
@@ -2792,9 +2808,10 @@ curl -X PATCH "http://127.0.0.1:8686/api/v1/host-assets/manual-note" \
   "code": 0,
   "message": "success",
   "data": {
-    "domain": "http://10.10.11.65:8889",
+    "id": 2,
+    "domain": "app.example.test:443",
     "captured_date": "2026-10-15",
-    "file_name": "http:__10.10.11.65:8889_20261015-101500_42.png",
+    "captured_at": "2026-10-15T10:15:00+08:00",
     "content_type": "image/png",
     "image_base64": "iVBORw0KGgoAAA..."
   }
@@ -2802,23 +2819,23 @@ curl -X PATCH "http://127.0.0.1:8686/api/v1/host-assets/manual-note" \
 ```
 
 - 说明：
-  - 服务端在项目根目录的 `screenshots` 目录中查找截图。
-  - 新文件名格式为 `<资产键>_<YYYYMMDD-HHmmss>_<任务ID>.<扩展名>`，并兼容历史 `<资产键>_<YYYYMMDD>.<扩展名>`。资产键由 `domain` 中的 `/` 替换为 `_` 得到，例如 `http://10.10.11.65:8889` 对应前缀 `http:__10.10.11.65:8889_`。
-  - 接口按文件名中的合法采集时间选择最新截图，不使用文件修改时间；历史日期文件的采集时间按当天零点处理。
+  - 从 MySQL `manscan_asset_domain_screenshots` 查询，按归一化后的 `domain` 精确匹配；URL 输入提取主机和端口，HTTP/HTTPS 无显式端口时分别使用 80/443。
+  - `captured_at` 为完整采集完成时间，采用 RFC3339 格式；`captured_date` 继续返回 `YYYY-MM-DD` 兼容原调用方。
+  - 按 `captured_at DESC, id DESC` 选择最新截图；`id` 为唯一截图记录 ID，不包含文件名或本地路径。
   - `image_base64` 是不带 Data URL 前缀的标准 Base64；前端展示时可按 `data:<content_type>;base64,<image_base64>` 组装。
-  - 仅支持内容确认为 PNG、JPEG 或 WebP 的普通文件；单张截图最大为 20 MiB。目录、符号链接、日期格式错误及其他扩展名文件不会参与匹配。
+  - 入库前检查图片内容为 PNG、JPEG 或 WebP，单张原图最大 20 MiB；图片来自浏览器返回的内存字节。
 
 - 错误码说明：
   - `40001`：`domain` 为空、超过长度限制或包含控制字符
   - `40401`：没有找到该域名资产的有效截图
-  - `50001`：截图目录或截图文件读取失败、截图过大或文件内容不是受支持的图片格式
+  - `50001`：数据库读取失败、截图过大或图片类型不受支持
 
 - 使用示例：
 
 ```bash
 curl -G "http://127.0.0.1:8686/api/v1/domain-assets/screenshots/latest" \
   -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \
-  --data-urlencode "domain=http://10.10.11.65:8889"
+  --data-urlencode "domain=app.example.test:443"
 ```
 
 ## 38. 获取域名资产历史页面截图
@@ -2846,16 +2863,18 @@ curl -G "http://127.0.0.1:8686/api/v1/domain-assets/screenshots/latest" \
     "totalPages": 1,
     "items": [
       {
-        "domain": "http://10.10.11.65:8889",
+        "id": 2,
+        "domain": "app.example.test:443",
         "captured_date": "2026-10-15",
-        "file_name": "http:__10.10.11.65:8889_20261015-101500_42.png",
+        "captured_at": "2026-10-15T10:15:00+08:00",
         "content_type": "image/png",
         "image_base64": "iVBORw0KGgoAAA..."
       },
       {
-        "domain": "http://10.10.11.65:8889",
+        "id": 1,
+        "domain": "app.example.test:443",
         "captured_date": "2026-10-15",
-        "file_name": "http:__10.10.11.65:8889_20261015-091500_41.png",
+        "captured_at": "2026-10-15T09:15:00+08:00",
         "content_type": "image/png",
         "image_base64": "iVBORw0KGgoBBB..."
       }
@@ -2865,21 +2884,21 @@ curl -G "http://127.0.0.1:8686/api/v1/domain-assets/screenshots/latest" \
 ```
 
 - 说明：
-  - 截图按文件名中的采集时间倒序返回；采集时间相同时按文件名倒序返回。
+  - 截图按 `captured_at` 倒序返回；采集时间相同时按记录 `id` 倒序返回。
   - 没有历史截图或页码超过总页数时返回成功响应，`items` 为空数组。
   - 每页图片原始内容总量最大为 64 MiB；超过限制时返回 `50001`，调用方可减小 `page_size` 后重试。
-  - 每个 `items` 元素的字段及截图文件匹配规则与最新截图接口一致。
+  - 每个 `items` 元素的字段及域名匹配规则与最新截图接口一致；先查询分页元信息并检查总大小，再读取 Base64 内容。
 
 - 错误码说明：
   - `40001`：`domain` 非法，`page` 不是大于等于 `1` 的整数，或 `page_size` 不在 `1-20` 之间
-  - `50001`：截图目录或截图文件读取失败、单张截图/当前分页图片总量过大，或文件内容不是受支持的图片格式
+  - `50001`：数据库读取失败、单张截图/当前分页图片总量过大，或图片类型不受支持
 
 - 使用示例：
 
 ```bash
 curl -G "http://127.0.0.1:8686/api/v1/domain-assets/screenshots" \
   -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \
-  --data-urlencode "domain=http://10.10.11.65:8889" \
+  --data-urlencode "domain=app.example.test:443" \
   --data-urlencode "page=1" \
   --data-urlencode "page_size=10"
 ```
@@ -3530,7 +3549,7 @@ cli 模式单次任务执行最长 24 小时；每次 AI Force 请求最长 5 �
 | --- | --- |
 | 扫描任务名称 | 本次任务规范化后的名称 |
 | 发起人 | 当前请求的已认证用户名；重扫显示本次点击重扫的用户。内部调用没有认证上下文时回退任务创建人，不改变既有 `created_by` 存储/响应语义 |
-| 目标数量 | `targets` 与 `inline_targets_list` 中的 CIDR 先展开为全部 IP，再合并规范化去重后的目标数；尚未扣除禁扫目标，也不等于存活数量；历史已完成任务不自动重算 |
+| 目标数量 | `targets` 与 `inline_targets_list` 中的 CIDR 和 IPv4 末段范围先展开为全部 IP，再合并规范化去重后的目标数；尚未扣除禁扫目标，也不等于存活数量；历史已完成任务不自动重算 |
 | 模版数量 | 普通扫描为按标签、严重级别、协议和 ID 条件筛选的配置候选数，并明确标注“以引擎实际加载为准”；自动映射或新模版模式在发起时尚未确定，显示“运行时确定”。能力开关、禁扫及前置指纹过滤可能继续减少实际模版数。纯截图任务显示“1（截图采集）” |
 | 扫描简介 | 任务 description，空值显示“未填写”；超长内容截断展示 |
 | 扫描 UA | custom_headers 中最后一个合法的 User-Agent；未指定时显示“引擎默认随机 UA（未指定固定 User-Agent）” |

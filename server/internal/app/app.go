@@ -59,7 +59,13 @@ func Run() error {
 	scanTaskRepository := repository.NewScanTaskRepository(db)
 	vulnerabilityRepository := repository.NewVulnerabilityRepository(db)
 	assetDomainRepository := repository.NewAssetDomainRepository(db)
-	assetDomainScreenshotRepository := repository.NewAssetDomainScreenshotRepository(filepath.Join(cfg.RootDir, "screenshots"))
+	assetDomainScreenshotRepository := repository.NewAssetDomainScreenshotRepository(db)
+	screenshotMigrationCtx, cancelScreenshotMigration := context.WithTimeout(context.Background(), 15*time.Second)
+	screenshotMigrationErr := assetDomainScreenshotRepository.Migrate(screenshotMigrationCtx)
+	cancelScreenshotMigration()
+	if screenshotMigrationErr != nil {
+		return fmt.Errorf("初始化截图表失败: %w", screenshotMigrationErr)
+	}
 	assetHostRepository := repository.NewAssetHostRepository(db)
 	assetHostPortRepository := repository.NewAssetHostPortRepository(db)
 	assetConfigCenterRepository := repository.NewAssetConfigCenterRepository(db)
@@ -123,6 +129,7 @@ func Run() error {
 		scanTaskRepository,
 		vulnerabilityRepository,
 		assetDomainRepository,
+		assetDomainScreenshotRepository,
 		assetHostRepository,
 		assetHostPortRepository,
 		templateRepository,

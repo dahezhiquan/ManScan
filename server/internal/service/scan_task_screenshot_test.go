@@ -1,6 +1,10 @@
 package service
 
 import (
+	"context"
+	"encoding/base64"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -119,9 +123,10 @@ func TestScreenshotCapturePreservesScanStageOrder(t *testing.T) {
 				"  if [ \"$arg\" = -as ]; then previous=auto; fi\n" +
 				"done\n" +
 				"if [ \"$previous\" = auto ]; then echo main-auto-scan >> " + stagesPath + "; else echo main-scan >> " + stagesPath + "; fi\n"
-			if err := os.WriteFile(filepath.Join(rootDir, "manscan"), []byte(script), 0o755); err != nil {
+			if err := os.WriteFile(filepath.Join(rootDir, "scanner"), []byte(script), 0o755); err != nil {
 				t.Fatal(err)
 			}
+			t.Setenv("MANSCAN_SCANNER_BIN", filepath.Join(rootDir, "scanner"))
 			server := httptest.NewServer(http.HandlerFunc(func(writer http.ResponseWriter, _ *http.Request) {
 				writer.Header().Set("Content-Type", "text/html")
 				_, _ = writer.Write([]byte("<html><title>test</title></html>"))
@@ -133,7 +138,19 @@ func TestScreenshotCapturePreservesScanStageOrder(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer state.Close()
-			service := &scanTaskService{rootDir: rootDir, assetDomainRepository: &assetDomainRepositoryStub{}}
+			service := &scanTaskService{rootDir: rootDir, assetDomainRepository: &assetDomainRepositoryStub{}, screenshotRepository: &assetDomainScreenshotRepositoryStub{},
+				screenshotCapturerFactory: func(context.Context, dto.CreateScanTaskRequest) (ScreenshotCapturer, error) {
+					file, err := os.OpenFile(stagesPath, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0o600)
+					if err != nil {
+						return nil, err
+					}
+					_, writeErr := file.WriteString("screenshot\n")
+					if err := errors.Join(writeErr, file.Close()); err != nil {
+						return nil, err
+					}
+					return &screenshotCapturerStub{capture: func(context.Context, string) ([]byte, error) { return testScreenshotPNG(), nil }}, nil
+				},
+			}
 			runtime := newScanTaskRuntime(state)
 			plan := &normalizedTaskRequest{Raw: testCase.request, CollectedTargets: []string{server.URL}}
 			if err := service.executeTaskPlan(plan, runtime); err != nil {
@@ -206,37 +223,105 @@ func TestScreenshotAndMainScanCLIArgsAreIsolated(t *testing.T) {
 		t.Fatalf("removed headless exclusion option must not be passed: %v", mainArgs)
 	}
 
-	screenshotArgs := buildAssetDomainScreenshotCLIArgs(request, "task", "screenshots.txt")
-	for _, required := range []string{"-id", "screenshot", "--headless"} {
-		if !hasArg(screenshotArgs, required) {
-			t.Fatalf("screenshot args missing %q: %v", required, screenshotArgs)
-		}
-	}
-	for _, forbidden := range []string{"-as", "--tags", "-s", "-pt", "CVE-2026-0001", "cve", "high", "http"} {
-		if hasArg(screenshotArgs, forbidden) {
-			t.Fatalf("screenshot args contain main scan value %q: %v", forbidden, screenshotArgs)
-		}
+}
+
+func testScreenshotPNG() []byte {
+	return []byte{0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52}
+}
+
+type screenshotCapturerStub struct {
+	capture func(context.Context, string) ([]byte, error)
+	closed  bool
+}
+
+func (s *screenshotCapturerStub) Capture(ctx context.Context, target string) ([]byte, error) {
+	return s.capture(ctx, target)
+}
+func (s *screenshotCapturerStub) Close() error { s.closed = true; return nil }
+
+func TestScreenshotCaptureStoresImageWithoutLocalFiles(t *testing.T) {
+	for _, dbFailure := range []bool{false, true} {
+		t.Run(fmt.Sprint(dbFailure), func(t *testing.T) {
+			directory := t.TempDir()
+			repo := &assetDomainScreenshotRepositoryStub{}
+			dbErr := errors.New("database unavailable")
+			if dbFailure {
+				repo.createErr = dbErr
+			}
+			capturer := &screenshotCapturerStub{capture: func(ctx context.Context, target string) ([]byte, error) {
+				if target != "https://app.example.test" {
+					t.Errorf("target=%s", target)
+				}
+				return testScreenshotPNG(), nil
+			}}
+			svc := &scanTaskService{rootDir: directory, screenshotRepository: repo,
+				screenshotCapturerFactory: func(context.Context, dto.CreateScanTaskRequest) (ScreenshotCapturer, error) { return capturer, nil },
+			}
+			count, failed, err := svc.runAssetDomainScreenshotCapture(context.Background(), dto.CreateScanTaskRequest{}, []assetDomainFingerprintTarget{{Input: "https://app.example.test", Domain: "app.example.test:443"}}, nil, nil)
+			if dbFailure {
+				if count != 0 || failed != 1 || !errors.Is(err, dbErr) {
+					t.Fatalf("count=%d failed=%d err=%v", count, failed, err)
+				}
+			} else {
+				if count != 1 || failed != 0 || err != nil {
+					t.Fatalf("count=%d failed=%d err=%v", count, failed, err)
+				}
+				if len(repo.created) != 1 || repo.created[0].Domain != "app.example.test:443" || repo.created[0].ImageBase64 != base64.StdEncoding.EncodeToString(testScreenshotPNG()) || repo.created[0].CapturedAt.IsZero() {
+					t.Fatalf("unexpected capture: %+v", repo.created)
+				}
+			}
+			if !capturer.closed {
+				t.Fatal("capturer not closed")
+			}
+			entries, err := os.ReadDir(directory)
+			if err != nil || len(entries) != 0 {
+				t.Fatalf("screenshot capture wrote local files: %v, %v", entries, err)
+			}
+		})
 	}
 }
 
-func TestFinalizeScreenshotOutputsUsesTimestampAndTaskID(t *testing.T) {
+func TestSaveScreenshotRejectsInvalidImages(t *testing.T) {
 	t.Parallel()
+	repo := &assetDomainScreenshotRepositoryStub{}
+	svc := &scanTaskService{screenshotRepository: repo}
+	target := assetDomainFingerprintTarget{Input: "https://app.example.test"}
+	if err := svc.saveScreenshot(context.Background(), target, []byte("<html>not an image</html>"), time.Now()); !errors.Is(err, ErrUnsupportedAssetDomainScreenshot) {
+		t.Fatalf("invalid image: %v", err)
+	}
+	if err := svc.saveScreenshot(context.Background(), target, make([]byte, maxAssetDomainScreenshotSize+1), time.Now()); !errors.Is(err, ErrAssetDomainScreenshotTooLarge) {
+		t.Fatalf("oversized image: %v", err)
+	}
+	if len(repo.created) != 0 {
+		t.Fatal("invalid images stored")
+	}
+}
 
-	directory := t.TempDir()
-	targets := []assetDomainFingerprintTarget{{Input: "https://app.example.com"}}
-	legacyName := "https:__app.example.com_20261019.png"
-	if err := os.WriteFile(filepath.Join(directory, legacyName), []byte("png"), 0o600); err != nil {
-		t.Fatal(err)
+func TestScreenshotCaptureCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	started := make(chan struct{})
+	capturer := &screenshotCapturerStub{capture: func(ctx context.Context, _ string) ([]byte, error) {
+		close(started)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}}
+	svc := &scanTaskService{screenshotCapturerFactory: func(context.Context, dto.CreateScanTaskRequest) (ScreenshotCapturer, error) { return capturer, nil }}
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := svc.runAssetDomainScreenshotCapture(ctx, dto.CreateScanTaskRequest{}, []assetDomainFingerprintTarget{{Input: "https://app.example.test"}}, nil, nil)
+		done <- err
+	}()
+	<-started
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("err=%v", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("capture did not cancel")
 	}
-	succeeded, err := finalizeScreenshotOutputs(directory, targets, 42, time.Date(2026, 10, 19, 8, 9, 10, 0, time.Local))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if succeeded != 1 {
-		t.Fatalf("succeeded = %d", succeeded)
-	}
-	newPath := filepath.Join(directory, "https:__app.example.com_20261019-080910_42.png")
-	if _, err := os.Stat(newPath); err != nil {
-		t.Fatalf("timestamped screenshot missing: %v", err)
+	if !capturer.closed {
+		t.Fatal("capturer not closed")
 	}
 }

@@ -25,9 +25,10 @@ type ListAssetDomainScreenshotsQuery struct {
 
 // AssetDomainScreenshot contains one screenshot and its capture metadata.
 type AssetDomainScreenshot struct {
+	ID           int64  `json:"id"`
 	Domain       string `json:"domain"`
 	CapturedDate string `json:"captured_date"`
-	FileName     string `json:"file_name"`
+	CapturedAt   string `json:"captured_at"`
 	ContentType  string `json:"content_type"`
 	ImageBase64  string `json:"image_base64"`
 }
@@ -58,7 +59,6 @@ type AssetDomainListItem struct {
 	HasAdmin           *bool      `json:"has_admin"`
 	HasUCLogin         *bool      `json:"has_uc_login"`
 	HasBaiduLogin      *bool      `json:"has_baidu_login"`
-	ScreenshotPath     string     `json:"screenshot_path"`
 	ManualNote         string     `json:"manual_note"`
 	HTTPStatusCode     *uint      `json:"http_status_code"`
 	Request            string     `json:"request"`
@@ -84,7 +84,6 @@ type AssetDomainDetail struct {
 	HasAdmin           *bool                         `json:"has_admin"`
 	HasUCLogin         *bool                         `json:"has_uc_login"`
 	HasBaiduLogin      *bool                         `json:"has_baidu_login"`
-	ScreenshotPath     string                        `json:"screenshot_path"`
 	ManualNote         string                        `json:"manual_note"`
 	HTTPStatusCode     *uint                         `json:"http_status_code"`
 	Request            string                        `json:"request"`

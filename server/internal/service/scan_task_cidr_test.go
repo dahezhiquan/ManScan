@@ -48,7 +48,11 @@ func TestCollectTargetsExpandsCIDR(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			if got := collectTargets(tc.targets, tc.inline); !slices.Equal(got, tc.want) {
+			got, err := collectTargets(tc.targets, tc.inline)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(got, tc.want) {
 				t.Fatalf("targets = %v, want %v", got, tc.want)
 			}
 		})
@@ -72,11 +76,14 @@ func TestCreateScanTaskPersistsExpandedCIDR(t *testing.T) {
 			}
 		},
 	}
-	_, err := svc.Create(context.Background(), dto.CreateScanTaskRequest{
+	created, err := svc.Create(context.Background(), dto.CreateScanTaskRequest{
 		Targets: []string{"192.0.2.0/30"}, InlineTargetsList: "192.0.2.2/31\n",
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	if created.TargetCount != len(want) {
+		t.Fatalf("create target count = %d, want %d", created.TargetCount, len(want))
 	}
 	if capturedPlan == nil || !slices.Equal(capturedPlan.CollectedTargets, want) {
 		t.Fatalf("unexpected execution plan: %+v", capturedPlan)
@@ -122,7 +129,7 @@ func TestExecuteTaskPlanExpandsCIDRBeforePreflightAndExclusions(t *testing.T) {
 	t.Setenv("MANSCAN_SCANNER_BIN", scannerPath)
 	disabled := false
 	plan, err := normalizeCreateTaskRequest(dto.CreateScanTaskRequest{
-		Targets:              []string{"192.0.2.0/30"},
+		Targets:              []string{"192.0.2.0/31", "192.0.2.2-3"},
 		ExcludeTargets:       []string{"192.0.2.0", "192.0.2.3/32"},
 		PreflightFingerprint: &disabled,
 		Proxy:                []string{proxy.URL}, ProbeConcurrency: 1, Timeout: 1,

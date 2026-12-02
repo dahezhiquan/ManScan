@@ -2,10 +2,12 @@ package service
 
 import (
 	"context"
-	"encoding/base64"
 	"errors"
 	"io"
 	"strings"
+	"time"
+
+	"gorm.io/gorm"
 	"unicode"
 	"unicode/utf8"
 
@@ -102,9 +104,12 @@ func (s *assetDomainService) LatestScreenshot(ctx context.Context, domain string
 	}
 	record, err := s.screenshotRepository.Latest(ctx, domain)
 	if err != nil {
-		if errors.Is(err, repository.ErrAssetDomainScreenshotNotFound) {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrAssetDomainScreenshotNotFound
 		}
+		return nil, err
+	}
+	if err := validateStoredScreenshot(*record); err != nil {
 		return nil, err
 	}
 	item := toAssetDomainScreenshot(*record)
@@ -117,13 +122,39 @@ func (s *assetDomainService) ListScreenshots(ctx context.Context, query dto.List
 	if err != nil {
 		return nil, err
 	}
+	if query.Page <= 0 {
+		query.Page = 1
+	}
+	if query.PageSize <= 0 {
+		query.PageSize = 10
+	}
+	if query.PageSize > 20 {
+		query.PageSize = 20
+	}
 	page, err := s.screenshotRepository.List(ctx, domain, query.Page, query.PageSize)
 	if err != nil {
 		return nil, err
 	}
-	items := make([]dto.AssetDomainScreenshot, 0, len(page.Items))
+	var totalBytes int64
 	for _, record := range page.Items {
-		items = append(items, toAssetDomainScreenshot(record))
+		if record.ImageSize < 0 || record.ImageSize > maxAssetDomainScreenshotSize {
+			return nil, ErrAssetDomainScreenshotTooLarge
+		}
+		totalBytes += record.ImageSize
+	}
+	if totalBytes > maxAssetDomainScreenshotPageBytes {
+		return nil, ErrAssetDomainScreenshotPageTooLarge
+	}
+	items := make([]dto.AssetDomainScreenshot, 0, len(page.Items))
+	for _, metadata := range page.Items {
+		record, err := s.screenshotRepository.FindByID(ctx, metadata.ID)
+		if err != nil {
+			return nil, err
+		}
+		if err := validateStoredScreenshot(*record); err != nil {
+			return nil, err
+		}
+		items = append(items, toAssetDomainScreenshot(*record))
 	}
 	return &dto.PageResult[dto.AssetDomainScreenshot]{
 		Page: page.Page, PageSize: page.PageSize, Total: page.Total, TotalPages: page.TotalPages, Items: items,
@@ -140,16 +171,23 @@ func normalizeAssetDomainScreenshotDomain(domain string) (string, error) {
 			return "", ErrInvalidAssetDomain
 		}
 	}
+	if strings.HasPrefix(domain, "http://") || strings.HasPrefix(domain, "https://") {
+		domain = canonicalAssetDomainFromURL(domain)
+		if domain == "" {
+			return "", ErrInvalidAssetDomain
+		}
+	}
 	return domain, nil
 }
 
 func toAssetDomainScreenshot(record repository.AssetDomainScreenshotRecord) dto.AssetDomainScreenshot {
 	return dto.AssetDomainScreenshot{
+		ID:           record.ID,
 		Domain:       record.Domain,
-		CapturedDate: record.CapturedDate.Format("2006-01-02"),
-		FileName:     record.FileName,
+		CapturedDate: record.CapturedAt.Format("2006-01-02"),
+		CapturedAt:   record.CapturedAt.Format(time.RFC3339Nano),
 		ContentType:  record.ContentType,
-		ImageBase64:  base64.StdEncoding.EncodeToString(record.Image),
+		ImageBase64:  record.ImageBase64,
 	}
 }
 
@@ -180,7 +218,6 @@ func toAssetDomainListItem(item repository.AssetDomainListRecord) dto.AssetDomai
 		HasAdmin:           item.HasAdmin,
 		HasUCLogin:         item.HasUCLogin,
 		HasBaiduLogin:      item.HasBaiduLogin,
-		ScreenshotPath:     derefString(item.ScreenshotPath),
 		ManualNote:         derefString(item.ManualNote),
 		HTTPStatusCode:     item.HTTPStatusCode,
 		Request:            derefString(item.Request),
@@ -229,7 +266,6 @@ func toAssetDomainDetail(item repository.AssetDomainDetailRecord) *dto.AssetDoma
 		HasAdmin:           item.HasAdmin,
 		HasUCLogin:         item.HasUCLogin,
 		HasBaiduLogin:      item.HasBaiduLogin,
-		ScreenshotPath:     derefString(item.ScreenshotPath),
 		ManualNote:         derefString(item.ManualNote),
 		HTTPStatusCode:     item.HTTPStatusCode,
 		Request:            derefString(item.Request),

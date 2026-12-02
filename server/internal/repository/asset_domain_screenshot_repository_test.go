@@ -4,133 +4,144 @@ import (
 	"context"
 	"errors"
 	"math"
-	"os"
 	"path/filepath"
 	"testing"
+	"time"
+
+	"ManScan/server/internal/model/entity"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
-var testPNGImage = []byte{
-	0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a,
-	0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
-}
-
-func TestAssetDomainScreenshotRepositoryLatestUsesNewestDate(t *testing.T) {
-	t.Parallel()
-
-	directory := t.TempDir()
-	writeScreenshotTestFile(t, directory, "http:__app.example.com_20261014.png", testPNGImage)
-	writeScreenshotTestFile(t, directory, "http:__app.example.com_20261015.PNG", testPNGImage)
-	writeScreenshotTestFile(t, directory, "http:__app.example.com_invalid.png", testPNGImage)
-	writeScreenshotTestFile(t, directory, "http:__other.example.com_20261016.png", testPNGImage)
-	writeScreenshotTestFile(t, directory, "http:__app.example.com_20261016.txt", testPNGImage)
-
-	repository := NewAssetDomainScreenshotRepository(directory)
-	item, err := repository.Latest(context.Background(), "http://app.example.com")
-	if err != nil {
-		t.Fatalf("Latest() error = %v", err)
-	}
-	if item.FileName != "http:__app.example.com_20261015.PNG" {
-		t.Fatalf("FileName = %q, want newest screenshot", item.FileName)
-	}
-	if item.CapturedDate.Format("2006-01-02") != "2026-10-15" {
-		t.Fatalf("CapturedDate = %s, want 2026-10-15", item.CapturedDate)
-	}
-	if item.ContentType != "image/png" {
-		t.Fatalf("ContentType = %q, want image/png", item.ContentType)
-	}
-}
-
-func TestAssetDomainScreenshotRepositorySupportsTimestampedTaskFiles(t *testing.T) {
-	t.Parallel()
-
-	directory := t.TempDir()
-	writeScreenshotTestFile(t, directory, "http:__app.example.com_20261015.png", testPNGImage)
-	writeScreenshotTestFile(t, directory, "http:__app.example.com_20261015-091500_41.png", testPNGImage)
-	writeScreenshotTestFile(t, directory, "http:__app.example.com_20261015-101500_42.png", testPNGImage)
-	writeScreenshotTestFile(t, directory, "http:__app.example.com_20261015-111500_invalid.png", testPNGImage)
-
-	repository := NewAssetDomainScreenshotRepository(directory)
-	page, err := repository.List(context.Background(), "http://app.example.com", 1, 10)
+func newScreenshotTestRepository(t *testing.T) AssetDomainScreenshotRepository {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "screenshots.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if page.Total != 3 {
-		t.Fatalf("Total = %d, want 3 valid old/new screenshots", page.Total)
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if page.Items[0].FileName != "http:__app.example.com_20261015-101500_42.png" {
-		t.Fatalf("newest FileName = %q", page.Items[0].FileName)
+	t.Cleanup(func() {
+		if err := sqlDB.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	repo := NewAssetDomainScreenshotRepository(db)
+	if err := repo.Migrate(context.Background()); err != nil {
+		t.Fatal(err)
 	}
-	if got := page.Items[0].CapturedDate.Format("2006-01-02 15:04:05"); got != "2026-10-15 10:15:00" {
-		t.Fatalf("CapturedDate = %s", got)
-	}
+	return repo
 }
 
-func TestAssetDomainScreenshotRepositoryListPaginatesDescending(t *testing.T) {
+func TestAssetDomainScreenshotRepositoryPersistsHistory(t *testing.T) {
 	t.Parallel()
-
-	directory := t.TempDir()
-	for _, date := range []string{"20261013", "20261014", "20261015"} {
-		writeScreenshotTestFile(t, directory, "app.example.com_"+date+".png", testPNGImage)
+	repo := newScreenshotTestRepository(t)
+	ctx := context.Background()
+	now := time.Date(2026, 12, 2, 10, 15, 30, 123456000, time.UTC)
+	for i, domain := range []string{"app.example.test:443", "app.example.test:443", "other.example.test:443", "app.example.test:443"} {
+		capturedAt := now
+		if i == 0 {
+			capturedAt = now.Add(-time.Hour)
+		}
+		record := &entity.AssetDomainScreenshot{Domain: domain, CapturedAt: capturedAt, ContentType: "image/png", ImageSize: 5, ImageBase64: "aW1hZ2U="}
+		if err := repo.Create(ctx, record); err != nil {
+			t.Fatal(err)
+		}
 	}
-
-	repository := NewAssetDomainScreenshotRepository(directory)
-	page, err := repository.List(context.Background(), "app.example.com", 2, 2)
+	latest, err := repo.Latest(ctx, "app.example.test:443")
 	if err != nil {
-		t.Fatalf("List() error = %v", err)
+		t.Fatal(err)
 	}
-	if page.Page != 2 || page.PageSize != 2 || page.Total != 3 || page.TotalPages != 2 {
-		t.Fatalf("page metadata = %+v, want page=2 pageSize=2 total=3 totalPages=2", page)
+	if latest.ID != 4 || latest.ImageBase64 != "aW1hZ2U=" || !latest.CapturedAt.Equal(now) {
+		t.Fatalf("unexpected latest: %+v", latest)
 	}
-	if len(page.Items) != 1 || page.Items[0].CapturedDate.Format("20060102") != "20261013" {
-		t.Fatalf("items = %+v, want only 20261013", page.Items)
-	}
-
-	emptyPage, err := repository.List(context.Background(), "app.example.com", math.MaxInt, 20)
+	page, err := repo.List(ctx, "app.example.test:443", 1, 2)
 	if err != nil {
-		t.Fatalf("List() with large page error = %v", err)
+		t.Fatal(err)
 	}
-	if len(emptyPage.Items) != 0 || emptyPage.Total != 3 {
-		t.Fatalf("large page = %+v, want empty items with total 3", emptyPage)
+	if page.Total != 3 || page.TotalPages != 2 || len(page.Items) != 2 || page.Items[0].ID != 4 || page.Items[1].ID != 2 {
+		t.Fatalf("unexpected page: %+v", page)
+	}
+	if page.Items[0].ImageBase64 != "" || page.Items[0].ImageSize != 5 {
+		t.Fatalf("list must return metadata only: %+v", page.Items[0])
+	}
+	image, err := repo.FindByID(ctx, page.Items[0].ID)
+	if err != nil || image.ImageBase64 != latest.ImageBase64 {
+		t.Fatalf("image=%+v err=%v", image, err)
+	}
+	last, err := repo.List(ctx, "app.example.test:443", 2, 2)
+	if err != nil || len(last.Items) != 1 || last.Items[0].ID != 1 {
+		t.Fatalf("last page=%+v err=%v", last, err)
+	}
+	empty, err := repo.List(ctx, "app.example.test:443", math.MaxInt, 20)
+	if err != nil || len(empty.Items) != 0 || empty.Total != 3 {
+		t.Fatalf("out of range page=%+v err=%v", empty, err)
+	}
+	if _, err := repo.Latest(ctx, "app.example.test:443' OR 1=1 --"); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("unexpected exact-domain query result: %v", err)
 	}
 }
 
-func TestAssetDomainScreenshotRepositoryHandlesMissingAndUnsafeFiles(t *testing.T) {
+func TestAssetDomainScreenshotRepositoryMissingAndCancelled(t *testing.T) {
 	t.Parallel()
-
-	directory := t.TempDir()
-	repository := NewAssetDomainScreenshotRepository(directory)
-	if _, err := repository.Latest(context.Background(), "missing.example.com"); !errors.Is(err, ErrAssetDomainScreenshotNotFound) {
-		t.Fatalf("Latest() error = %v, want ErrAssetDomainScreenshotNotFound", err)
+	repo := newScreenshotTestRepository(t)
+	if _, err := repo.Latest(context.Background(), "missing.example.test:443"); !errors.Is(err, gorm.ErrRecordNotFound) {
+		t.Fatalf("missing image: %v", err)
 	}
-
-	writeScreenshotTestFile(t, directory, "app.example.com_20261015.png", []byte("<html>not an image</html>"))
-	if _, err := repository.Latest(context.Background(), "app.example.com"); !errors.Is(err, ErrUnsupportedAssetDomainScreenshot) {
-		t.Fatalf("Latest() error = %v, want ErrUnsupportedAssetDomainScreenshot", err)
+	page, err := repo.List(context.Background(), "missing.example.test:443", 1, 10)
+	if err != nil || page.Total != 0 || len(page.Items) != 0 {
+		t.Fatalf("empty page=%+v err=%v", page, err)
 	}
-
-	if err := os.Remove(filepath.Join(directory, "app.example.com_20261015.png")); err != nil {
-		t.Fatalf("remove invalid screenshot: %v", err)
-	}
-	largePath := filepath.Join(directory, "app.example.com_20261015.png")
-	file, err := os.Create(largePath)
-	if err != nil {
-		t.Fatalf("create large screenshot: %v", err)
-	}
-	if err := file.Truncate(maxAssetDomainScreenshotSize + 1); err != nil {
-		file.Close()
-		t.Fatalf("truncate large screenshot: %v", err)
-	}
-	if err := file.Close(); err != nil {
-		t.Fatalf("close large screenshot: %v", err)
-	}
-	if _, err := repository.Latest(context.Background(), "app.example.com"); !errors.Is(err, ErrAssetDomainScreenshotTooLarge) {
-		t.Fatalf("Latest() error = %v, want ErrAssetDomainScreenshotTooLarge", err)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if err := repo.Create(ctx, &entity.AssetDomainScreenshot{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled create: %v", err)
 	}
 }
 
-func writeScreenshotTestFile(t *testing.T, directory, name string, content []byte) {
-	t.Helper()
-	if err := os.WriteFile(filepath.Join(directory, name), content, 0o600); err != nil {
-		t.Fatalf("write screenshot %s: %v", name, err)
+func TestAssetDomainScreenshotMigrationRemovesFileMetadata(t *testing.T) {
+	t.Parallel()
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "legacy.db")), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqlDB, err := db.DB()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if err := sqlDB.Close(); err != nil {
+			t.Error(err)
+		}
+	})
+	repo := NewAssetDomainScreenshotRepository(db)
+	ctx := context.Background()
+	if err := repo.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("ALTER TABLE manscan_asset_domain_screenshots ADD COLUMN `file_name` TEXT NOT NULL DEFAULT ''").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("CREATE TABLE manscan_asset_domain (id INTEGER PRIMARY KEY, domain TEXT, `screenshot_path` TEXT)").Error; err != nil {
+		t.Fatal(err)
+	}
+	record := &entity.AssetDomainScreenshot{Domain: "app.example.test:443", CapturedAt: time.Now(), ContentType: "image/png", ImageSize: 5, ImageBase64: "aW1hZ2U="}
+	if err := repo.Create(ctx, record); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if err := repo.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if db.Migrator().HasColumn(&entity.AssetDomainScreenshot{}, "file_name") || db.Migrator().HasColumn(&entity.AssetDomain{}, "screenshot_path") {
+		t.Fatal("obsolete local file columns remain")
+	}
+	stored, err := repo.FindByID(ctx, record.ID)
+	if err != nil || stored.ImageBase64 != record.ImageBase64 {
+		t.Fatalf("image lost in migration: %v", err)
 	}
 }

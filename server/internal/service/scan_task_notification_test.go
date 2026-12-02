@@ -25,7 +25,7 @@ func (s *scanNotifierStub) EnqueueScanStarted(ctx context.Context, event ScanSta
 func TestScanNotificationCreateRescanAndFailureIsolation(t *testing.T) {
 	repo := &scanTaskRepositoryStub{}
 	notifier := &scanNotifierStub{}
-	svc := NewScanTaskService(repo, nil, nil, nil, nil, nil, nil, t.TempDir(), notifier).(*scanTaskService)
+	svc := NewScanTaskService(repo, nil, nil, nil, nil, nil, nil, nil, t.TempDir(), notifier).(*scanTaskService)
 	launches := 0
 	svc.taskRunner = func(taskID int64, plan *normalizedTaskRequest, runtime *scanTaskRuntime) { launches++ }
 	ctx := WithScanInitiator(context.Background(), "authenticated-operator")

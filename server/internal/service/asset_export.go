@@ -12,14 +12,14 @@ import (
 var domainExportHeaders = []interface{}{
 	"domain", "owner", "title", "first_alive_at", "last_alive_at", "region",
 	"risk_level", "has_form", "has_upload", "has_admin", "has_uc_login",
-	"has_baidu_login", "screenshot_path", "manual_note", "http_status_code",
+	"has_baidu_login", "manual_note", "http_status_code",
 	"request", "response", "is_alive", "vulnerability_count", "critical_count",
 	"high_count", "medium_count", "low_count", "component_count",
 	"service_assets", "title_histories",
 }
 
 var domainExportWidths = []float64{
-	36, 22, 42, 24, 24, 22, 14, 13, 14, 13, 15, 18, 42, 50,
+	36, 22, 42, 24, 24, 22, 14, 13, 14, 13, 15, 18, 50,
 	17, 70, 80, 13, 20, 16, 14, 17, 14, 19, 80, 80,
 }
 
@@ -78,7 +78,7 @@ func domainExportRow(record repository.AssetDomainExportRecord) ([]interface{}, 
 		exportOptionalTime(list.LastAliveAt), list.Region, list.RiskLevel,
 		exportOptionalBool(list.HasForm), exportOptionalBool(list.HasUpload),
 		exportOptionalBool(list.HasAdmin), exportOptionalBool(list.HasUCLogin),
-		exportOptionalBool(list.HasBaiduLogin), list.ScreenshotPath, list.ManualNote,
+		exportOptionalBool(list.HasBaiduLogin), list.ManualNote,
 		exportOptionalUint(list.HTTPStatusCode), list.Request, list.Response,
 		strconv.FormatBool(list.IsAlive), list.VulnerabilityCount, list.CriticalCount,
 		list.HighCount, list.MediumCount, list.LowCount, list.ComponentCount,
