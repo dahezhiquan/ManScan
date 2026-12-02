@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"ManScan/pkg/input/provider/list"
+	"ManScan/pkg/utils/expand"
 	"ManScan/server/internal/model/dto"
 	"ManScan/server/internal/model/entity"
 	"ManScan/server/internal/pkg/logx"
@@ -1642,8 +1643,7 @@ func collectTargets(targets []string, inline string) []string {
 	result := make([]string, 0, len(targets)+8)
 	seen := make(map[string]struct{})
 
-	appendTarget := func(value string) {
-		value = normalizeTarget(value)
+	appendUnique := func(value string) {
 		if value == "" {
 			return
 		}
@@ -1652,6 +1652,23 @@ func collectTargets(targets []string, inline string) []string {
 		}
 		seen[value] = struct{}{}
 		result = append(result, value)
+	}
+	seenNetworks := make(map[string]struct{})
+	appendTarget := func(value string) {
+		value = normalizeTarget(value)
+		if _, network, err := net.ParseCIDR(value); err == nil {
+			cidr := network.String()
+			if _, ok := seenNetworks[cidr]; ok {
+				return
+			}
+			seenNetworks[cidr] = struct{}{}
+			// Expand before exclusions and preflight so every stage uses individual IPs.
+			for _, ip := range expand.CIDR(cidr) {
+				appendUnique(ip)
+			}
+			return
+		}
+		appendUnique(value)
 	}
 
 	for _, target := range targets {

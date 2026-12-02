@@ -1019,8 +1019,8 @@ curl "http://127.0.0.1:8686/api/v1/scans?page=1&page_size=10&keyword=demo&status
 | `name`                | `string`   | 否  | 任务名称，默认自动生成        |
 | `description`         | `string`   | 否  | 任务描述               |
 | `created_by`          | `string`   | 否  | 创建人，默认 `anonymous` |
-| `targets`             | `string[]` | 否  | 目标列表               |
-| `inline_targets_list` | `string`   | 否  | 多行目标文本             |
+| `targets`             | `string[]` | 否  | 目标列表，支持 IPv4/IPv6 CIDR 网段，扫描前展开为所有 IP |
+| `inline_targets_list` | `string`   | 否  | 多行目标文本，每行一个目标，同样支持 CIDR 网段 |
 | `exclude_targets`     | `string[]` | 否  | 排除目标               |
 | `tags`                | `string[]` | 否  | 模板标签过滤             |
 | `include_ids`         | `string[]` | 否  | 模板 ID 过滤           |
@@ -1045,6 +1045,10 @@ curl "http://127.0.0.1:8686/api/v1/scans?page=1&page_size=10&keyword=demo&status
 | `proxy`               | `string[]` | 否  | 代理列表               |
 
 至少需要提供 `targets` 或 `inline_targets_list` 之一，当前不再限制单次任务的目标数量上限。
+
+CIDR 网段在任务创建时先展开为全部 IP，再与其他目标合并去重；IPv4 包含网络地址和广播地址。例如 `192.0.2.0/30` 展开为 `192.0.2.0`、`192.0.2.1`、`192.0.2.2`、`192.0.2.3`，重复提交单 IP 或重叠网段不会重复扫描同一 IP。仅裸 CIDR 按网段处理，`https://example.test/24` 等 URL 仍作为 URL。展开后的 IP 分别进行禁扫过滤、前置 HTTP 存活探测、指纹识别、可选截图及主扫描，各阶段仍受对应功能开关约束；不会因此自动枚举全部端口。
+
+持久化和配置接口返回的 `targets` 为展开去重后的列表，`inline_targets_list` 保留原始文本；`target_count` 按展开去重后的目标数计算，尚未扣除禁扫目标。重新扫描和暂停恢复也使用同一展开逻辑，兼容历史配置中的 CIDR；历史已完成任务的统计不自动重算。
 
 `preflight_fingerprint` 省略或传入 `null` 时按开启处理，显式传入 `false` 时关闭。关闭后，不再启动扫描前 HTTP/非 HTTP 主动指纹子进程；前置阶段仍进行存活探测和 Wappalyzer 被动指纹识别（仍受 `offline_http`、`disable_http_probe` 原有开关约束），并保留指纹缓存供后续复用。非自动映射任务不再为主扫描追加 `tech,detect,favicon` 指纹标签排除，用户通过模板 ID、标签、严重级别或协议条件选中的指纹模板会在主扫描中正常执行；开启前置指纹时仍排除这些模板，避免重复执行。`automatic_scan=true` 时自动映射流程及其 detection templates 保持原有行为，不受该参数影响。任务暂停恢复、重新扫描和配置获取接口均保留此参数。
 
@@ -1099,6 +1103,17 @@ curl -X POST "http://127.0.0.1:8686/api/v1/scans" \
     "interactsh_server": "https://oast.example.internal",
     "interactsh_token": "YOUR_TASK_TOKEN"
   }'
+```
+
+网段扫描请求示例（`192.0.2.1` 与网段重叠，展开去重后共 4 个目标，禁扫过滤后执行其中 3 个）：
+
+```json
+{
+  "name": "cidr-scan",
+  "targets": ["192.0.2.0/30", "192.0.2.1"],
+  "exclude_targets": ["192.0.2.0"],
+  "automatic_scan": true
+}
 ```
 
 ## 10. 重新扫描任务
@@ -3515,7 +3530,7 @@ cli 模式单次任务执行最长 24 小时；每次 AI Force 请求最长 5 �
 | --- | --- |
 | 扫描任务名称 | 本次任务规范化后的名称 |
 | 发起人 | 当前请求的已认证用户名；重扫显示本次点击重扫的用户。内部调用没有认证上下文时回退任务创建人，不改变既有 `created_by` 存储/响应语义 |
-| 目标数量 | `targets` 与 `inline_targets_list` 合并规范化去重后的提交目标数；尚未扣除禁扫目标，也不等于存活数量 |
+| 目标数量 | `targets` 与 `inline_targets_list` 中的 CIDR 先展开为全部 IP，再合并规范化去重后的目标数；尚未扣除禁扫目标，也不等于存活数量；历史已完成任务不自动重算 |
 | 模版数量 | 普通扫描为按标签、严重级别、协议和 ID 条件筛选的配置候选数，并明确标注“以引擎实际加载为准”；自动映射或新模版模式在发起时尚未确定，显示“运行时确定”。能力开关、禁扫及前置指纹过滤可能继续减少实际模版数。纯截图任务显示“1（截图采集）” |
 | 扫描简介 | 任务 description，空值显示“未填写”；超长内容截断展示 |
 | 扫描 UA | custom_headers 中最后一个合法的 User-Agent；未指定时显示“引擎默认随机 UA（未指定固定 User-Agent）” |
