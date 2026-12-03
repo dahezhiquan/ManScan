@@ -135,6 +135,9 @@ func (ctx *Context) Add(key string, v interface{}) {
 // When the operator explicitly writes "target:80" (no scheme), that port is
 // intentional (e.g. an SSH service running on port 80) and must not be replaced.
 func (ctx *Context) UseNetworkPort(port string, excludePorts string) error {
+	if IsUDPInput(ctx.MetaInput.Input) {
+		return nil
+	}
 	ignorePorts := reservedPorts
 	if excludePorts != "" {
 		ignorePorts = resolvePortList(strings.Split(excludePorts, ","))
@@ -170,7 +173,7 @@ func (ctx *Context) UseNetworkPort(port string, excludePorts string) error {
 
 // Port returns the port of the target
 func (ctx *Context) Port() string {
-	target, err := urlutil.Parse(ctx.MetaInput.Input)
+	target, err := urlutil.Parse(NetworkInput(ctx.MetaInput.Input))
 	if err != nil {
 		return ""
 	}

@@ -151,7 +151,7 @@ func (i *ListInputProvider) Set(executionId string, value string) {
 		return
 	}
 	// parse hostname if url is given
-	urlx, err := urlutil.Parse(URL)
+	urlx, err := urlutil.Parse(contextargs.NetworkInput(URL))
 	if err != nil || (urlx != nil && urlx.Host == "") {
 		gologger.Debug().Label("url").MsgFunc(func() string {
 			if err != nil {
@@ -403,7 +403,7 @@ func (i *ListInputProvider) Del(executionId string, value string) {
 		return
 	}
 	// parse hostname if url is given
-	urlx, err := urlutil.Parse(URL)
+	urlx, err := urlutil.Parse(contextargs.NetworkInput(URL))
 	if err != nil || (urlx != nil && urlx.Host == "") {
 		gologger.Debug().Label("url").MsgFunc(func() string {
 			if err != nil {
@@ -538,7 +538,7 @@ func (i *ListInputProvider) delItem(targets ...*contextargs.MetaInput) {
 		if err != nil {
 			return nil
 		}
-		tmpUrl, err := urlutil.ParseURL(tmpMetaInput.Input, true)
+		tmpUrl, err := urlutil.ParseURL(contextargs.NetworkInput(tmpMetaInput.Input), true)
 		if err != nil {
 			return nil
 		}
@@ -598,7 +598,7 @@ func (i *ListInputProvider) removeTargets(targets []string) {
 			if err != nil {
 				return nil
 			}
-			parsed, err := urlutil.ParseURL(mi.Input, true)
+			parsed, err := urlutil.ParseURL(contextargs.NetworkInput(mi.Input), true)
 			if err != nil {
 				return nil
 			}

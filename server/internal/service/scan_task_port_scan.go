@@ -11,13 +11,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
 
 	"ManScan/pkg/input/provider/list"
 	"ManScan/server/internal/model/dto"
 	"ManScan/server/internal/model/entity"
 	"ManScan/server/internal/pkg/portscan"
-	"ManScan/server/internal/repository"
 )
 
 func portScanEntity(c *dto.PortScanConfig) (*entity.ScanTaskPortScan, error) {
@@ -102,24 +100,29 @@ func (s *scanTaskService) scanPortsBeforeTask(ctx context.Context, request dto.C
 	path := filepath.Join(filepath.Dir(state.LogFilePath), "port-scan-completed.json")
 	if data, err := os.ReadFile(path); err == nil {
 		var cached portScanCheckpoint
-		if err := json.Unmarshal(data, &cached); err != nil || cached.Version != 1 {
+		if err := json.Unmarshal(data, &cached); err != nil || (cached.Version != 1 && cached.Version != 2) {
 			return nil, fmt.Errorf("端口扫描恢复文件无效")
 		}
-		state.Append("info", "port_scan_cache_reused", "已复用本任务完成的端口扫描阶段")
-		return appendUniquePortTargets(targets, cached.Targets, request.ExcludeTargets), nil
+		if cached.Version == 2 {
+			state.Append("info", "port_scan_cache_reused", "已复用本任务完成的端口扫描阶段")
+			return replacePortScanTargets(targets, cached.Targets, request.ExcludeTargets), nil
+		}
+		// The old resume indices include bare IPs and omit UDP endpoints. Reusing
+		// them with the new target list could silently skip discovered services.
+		if err := os.Remove(filepath.Join(filepath.Dir(path), "resume.cfg")); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("清理旧目标断点失败: %w", err)
+		}
+		state.Append("info", "port_scan_cache_invalidated", "旧端口缓存缺少协议完整结果，重新执行端口发现并重置主扫描断点")
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	ips := portscan.IPs(targets, request.ExcludeTargets)
 	if len(ips) == 0 {
 		state.Append("info", "port_scan_skipped", "输入中没有允许扫描的裸 IP 或网段 IP，已跳过端口扫描；域名及 URL 保留原扫描流程")
-		return targets, nil
+		return replacePortScanTargets(targets, nil, request.ExcludeTargets), nil
 	}
 	if s.portScanner == nil {
 		return nil, fmt.Errorf("端口扫描执行器未初始化")
-	}
-	if s.assetHostPortRepository == nil || s.assetHostRepository == nil {
-		return nil, fmt.Errorf("端口扫描资产仓储未初始化")
 	}
 	stageCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -129,15 +132,7 @@ func (s *scanTaskService) scanPortsBeforeTask(ctx context.Context, request dto.C
 	defer runtime.ClearInterrupt()
 	state.Append("info", "port_scan_started", fmt.Sprintf("端口扫描开始：%d 个 IP，模式 %s，端口选择 %s", len(ips), request.PortScan.ScanMode, request.PortScan.PortMode))
 	if request.PortScan.Passive {
-		state.Append("info", "port_scan_passive", "查询 Shodan InternetDB 历史端口；不更新资产实时存活状态，TCP 候选仍进入后续主动扫描")
-	}
-	var regions []assetDomainNetworkRegion
-	if s.assetDomainRepository != nil {
-		items, err := s.assetDomainRepository.ListNetworkItems(stageCtx)
-		if err != nil {
-			return nil, err
-		}
-		regions = buildAssetDomainNetworkRegions(items)
+		state.Append("info", "port_scan_passive", "查询 Shodan InternetDB 历史端口；发现阶段不写入资产表，候选端点进入后续主动扫描")
 	}
 	matcher := list.NewExclusionMatcher(request.ExcludeTargets)
 	allowed := map[string]bool{}
@@ -145,28 +140,8 @@ func (s *scanTaskService) scanPortsBeforeTask(ctx context.Context, request dto.C
 		allowed[ip] = true
 	}
 	seen := map[string]bool{}
-	tcp := []string{}
-	batch := []repository.AssetHostPortObservation{}
-	passiveBatch := []repository.AssetHostPortObservation{}
-	flush := func() error {
-		if len(batch) > 0 {
-			now := time.Now()
-			if err := s.assetHostRepository.SyncObservations(stageCtx, buildAssetHostObservationsFromHostPortObservations(batch, regions), now); err != nil {
-				return err
-			}
-			if err := s.assetHostPortRepository.SyncObservations(stageCtx, batch, now); err != nil {
-				return err
-			}
-			batch = batch[:0]
-		}
-		if len(passiveBatch) > 0 {
-			if err := s.assetHostPortRepository.RecordPassiveObservations(stageCtx, passiveBatch, time.Now()); err != nil {
-				return err
-			}
-			passiveBatch = passiveBatch[:0]
-		}
-		return nil
-	}
+	discovered := []string{}
+	tcpCount, udpCount := 0, 0
 	report, err := s.portScanner.Scan(stageCtx, *request.PortScan, ips, request.ExcludeTargets, func(f portscan.Finding) error {
 		if !allowed[f.IP] || f.Port < 1 || f.Port > 65535 || (f.Protocol != "tcp" && f.Protocol != "udp") {
 			return fmt.Errorf("端口扫描结果超出任务范围")
@@ -183,19 +158,14 @@ func (s *scanTaskService) scanPortsBeforeTask(ctx context.Context, request dto.C
 		if len(seen) > 1000000 {
 			return fmt.Errorf("端口扫描结果超过单任务 1000000 条上限")
 		}
-		if f.Protocol == "tcp" {
-			tcp = append(tcp, endpoint)
-		}
-		observation := repository.AssetHostPortObservation{IPAddress: f.IP, PortNumber: uint(f.Port), PortProtocol: f.Protocol, Region: assetDomainRegion(f.IP, regions), IsAlive: !f.Passive}
-		if f.Passive {
-			passiveBatch = append(passiveBatch, observation)
+		if f.Protocol == "udp" {
+			discovered = append(discovered, "udp://"+endpoint)
+			udpCount++
 		} else {
-			batch = append(batch, observation)
+			discovered = append(discovered, endpoint)
+			tcpCount++
 		}
-		state.Append("info", "port_scan_result", fmt.Sprintf("发现 %s/%s（被动历史记录=%t）", endpoint, f.Protocol, f.Passive))
-		if len(batch)+len(passiveBatch) >= 100 {
-			return flush()
-		}
+		state.Append("info", "port_scan_result", fmt.Sprintf("发现 %s/%s（被动历史记录=%t），交由后续扫描处理", endpoint, f.Protocol, f.Passive))
 		return nil
 	})
 	if runtime.IsPauseRequested() {
@@ -204,13 +174,10 @@ func (s *scanTaskService) scanPortsBeforeTask(ctx context.Context, request dto.C
 	if err != nil {
 		return nil, fmt.Errorf("端口扫描失败: %w", err)
 	}
-	if err := flush(); err != nil {
-		return nil, fmt.Errorf("端口资产保存失败: %w", err)
-	}
 	if report.Partial {
 		state.Append("warn", "port_scan_partial", "端口扫描达到时间预算，结果可能不完整；未发现端口不视为关闭")
 	}
-	cached := portScanCheckpoint{Version: 1, Targets: tcp, Partial: report.Partial}
+	cached := portScanCheckpoint{Version: 2, Targets: discovered, Partial: report.Partial}
 	data, err := json.Marshal(cached)
 	if err != nil {
 		return nil, err
@@ -221,23 +188,40 @@ func (s *scanTaskService) scanPortsBeforeTask(ctx context.Context, request dto.C
 	if err := os.Rename(path+".tmp", path); err != nil {
 		return nil, err
 	}
-	state.Append("info", "port_scan_completed", fmt.Sprintf("端口扫描阶段结束：发现 %d 个端口，追加 %d 个 TCP 端点", len(seen), len(tcp)))
-	return appendUniquePortTargets(targets, tcp, request.ExcludeTargets), nil
+	state.Append("info", "port_scan_completed", fmt.Sprintf("端口扫描阶段结束：以 %d 个 TCP 和 %d 个 UDP 端点替换原裸 IP，资产由后续扫描写入", tcpCount, udpCount))
+	return replacePortScanTargets(targets, discovered, request.ExcludeTargets), nil
 }
 
-func appendUniquePortTargets(original, discovered, exclusions []string) []string {
-	result := append([]string{}, original...)
+// replacePortScanTargets removes bare IPs even when discovery finds no ports.
+// UDP keeps its scheme so downstream scanning can select compatible templates.
+func replacePortScanTargets(original, discovered, exclusions []string) []string {
+	result := make([]string, 0, len(original)+len(discovered))
 	seen := map[string]bool{}
-	for _, v := range original {
-		seen[v] = true
-	}
 	m := list.NewExclusionMatcher(exclusions)
-	for _, target := range discovered {
+	appendTarget := func(target string) {
 		if _, deny := m.Match(target); deny || seen[target] {
-			continue
+			return
 		}
 		seen[target] = true
 		result = append(result, target)
+	}
+	for _, target := range original {
+		if _, err := netip.ParseAddr(target); err != nil {
+			appendTarget(target)
+		}
+	}
+	allowed := map[string]bool{}
+	for _, ip := range portscan.IPs(original, exclusions) {
+		allowed[ip] = true
+	}
+	for _, target := range discovered {
+		endpoint := strings.TrimPrefix(target, "udp://")
+		host, port, err := net.SplitHostPort(endpoint)
+		n, portErr := strconv.Atoi(port)
+		if err != nil || portErr != nil || n < 1 || n > 65535 || !allowed[host] {
+			continue
+		}
+		appendTarget(target)
 	}
 	return result
 }

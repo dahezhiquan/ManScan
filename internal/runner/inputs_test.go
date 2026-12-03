@@ -74,3 +74,15 @@ func TestLoadPreflightHTTPInputsFallsBackForIncompleteEntries(t *testing.T) {
 		}
 	}
 }
+
+func TestInitializeTemplatesHTTPInputSkipsUDP(t *testing.T) {
+	r := &Runner{inputProvider: preflightInputProvider{inputs: []string{"udp://192.0.2.1:53"}}, options: &types.Options{}, Logger: gologger.DefaultLogger}
+	hm, err := r.initializeTemplatesHTTPInput()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hm.Close()
+	if _, ok := hm.Get("udp://192.0.2.1:53"); ok {
+		t.Fatal("UDP converted to HTTP")
+	}
+}

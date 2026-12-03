@@ -98,6 +98,9 @@ func (e *Engine) ExecuteScanWithOpts(ctx context.Context, templatesList []*templ
 	// Filter Self Contained templates since they are not bound to target
 	for _, v := range finalTemplates {
 		if v.SelfContained {
+			if targetStats.udpTargets == targetStats.totalTargets {
+				continue
+			}
 			selfContained = append(selfContained, v)
 		} else {
 			filtered = append(filtered, v)
@@ -213,6 +216,7 @@ func (e *Engine) emitFingerprintTargetCompleted(target string) {
 type targetExecutionStats struct {
 	totalTargets       int64
 	httpCapableTargets int64
+	udpTargets         int64
 	inputs             []targetCountInput
 }
 
@@ -245,18 +249,19 @@ func (e *Engine) targetExecutionStats(target provider.InputProvider, trackNetwor
 		httpCapableTargets: totalTargets,
 	}
 	hasFingerprintCache := e != nil && e.executerOpts != nil && e.executerOpts.AssetDomainFingerprintCache != nil
-	if !hasFingerprintCache && !trackNetworkTargets {
-		return stats
-	}
 	stats.httpCapableTargets = 0
 	iteratedTargets := int64(0)
 	target.Iterate(func(value *contextargs.MetaInput) bool {
 		iteratedTargets++
-		httpCapable := value == nil || !hasFingerprintCache || !e.executerOpts.AssetDomainFingerprintCache.HTTPProbeFailed(value.Input)
+		udp := value != nil && contextargs.IsUDPInput(value.Input)
+		if udp {
+			stats.udpTargets++
+		}
+		httpCapable := !udp && (value == nil || !hasFingerprintCache || !e.executerOpts.AssetDomainFingerprintCache.HTTPProbeFailed(value.Input))
 		if httpCapable {
 			stats.httpCapableTargets++
 		}
-		if trackNetworkTargets && value != nil && value.Port() != "" {
+		if value != nil && (udp || (trackNetworkTargets && value.Port() != "")) {
 			stats.inputs = append(stats.inputs, targetCountInput{input: value.Input, httpCapable: httpCapable})
 		}
 		return true
@@ -315,7 +320,7 @@ func getRequestCountForTargets(templateList []*templates.Template, targetStats t
 
 	var count int64
 	for _, template := range templateList {
-		if template == nil {
+		if template == nil || !templateCanExecuteForTargets(template, targetStats) {
 			continue
 		}
 		// Workflow requests are conditional and cannot be estimated here.
@@ -328,7 +333,7 @@ func getRequestCountForTargets(templateList []*templates.Template, targetStats t
 			targetCount = targetStats.httpCapableTargets
 		}
 		count += int64(template.TotalRequests) * targetCount
-		if !template.SelfContained && len(template.RequestsNetwork) > 0 {
+		if !template.SelfContained && (len(template.RequestsNetwork) > 0 || targetStats.udpTargets > 0) {
 			for _, input := range targetStats.inputs {
 				if httpBased && !input.httpCapable {
 					continue
@@ -342,6 +347,9 @@ func getRequestCountForTargets(templateList []*templates.Template, targetStats t
 
 func templateCanExecuteForTargets(template *templates.Template, targetStats targetExecutionStats) bool {
 	if template == nil || targetStats.totalTargets <= 0 {
+		return false
+	}
+	if targetStats.udpTargets == targetStats.totalTargets && !template.SupportsUDP() {
 		return false
 	}
 	if template.SelfContained || !isHTTPBasedTemplate(template) {

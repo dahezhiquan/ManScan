@@ -31,7 +31,7 @@ type fingerprintPortProbe struct {
 
 func (s *Service) newFingerprintPortProbe(input *contextargs.MetaInput) *fingerprintPortProbe {
 	p := &fingerprintPortProbe{service: s, results: make(map[string]*fingerprintPortResult)}
-	if input == nil || s.opts == nil || s.opts.Options == nil {
+	if input == nil || contextargs.IsUDPInput(input.Input) || s.opts == nil || s.opts.Options == nil {
 		return p
 	}
 	p.input = input.Input

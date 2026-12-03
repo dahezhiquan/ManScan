@@ -300,6 +300,9 @@ func (request *Request) ExecuteWithResults(target *contextargs.Context, dynamicV
 
 	// Get default port(s) if specified in template
 	ports := request.getPorts()
+	if contextargs.IsUDPInput(target.MetaInput.Input) {
+		ports = []string{target.Port()}
+	}
 	if len(ports) == 0 {
 		return request.executeWithResults("", target, dynamicValues, previous, callback)
 	}
@@ -754,6 +757,9 @@ func (request *Request) generateEventData(input *contextargs.Context, values map
 	} else {
 		// context: https://github.com/projectdiscovery/nuclei/issues/5021
 		hostname := input.MetaInput.Input
+		if contextargs.IsUDPInput(hostname) {
+			hostname = contextargs.NetworkInput(hostname)
+		}
 		if strings.Contains(hostname, ":") {
 			host, _, err := net.SplitHostPort(hostname)
 			if err == nil {
@@ -853,7 +859,7 @@ var RequestPartDefinitions = map[string]string{
 
 // getAddress returns the address of the host to make request to
 func getAddress(toTest string) (string, error) {
-	urlx, err := urlutil.Parse(toTest)
+	urlx, err := urlutil.Parse(contextargs.NetworkInput(toTest))
 	if err != nil {
 		// use given input instead of url parsing failure
 		return toTest, nil
@@ -927,6 +933,7 @@ func (request *Request) MakeResultEventItem(wrapped *output.InternalWrappedEvent
 		Type:             types.ToString(wrapped.InternalEvent["type"]),
 		Host:             fields.Host,
 		Port:             fields.Port,
+		Scheme:           fields.Scheme,
 		URL:              fields.URL,
 		Matched:          types.ToString(wrapped.InternalEvent["matched"]),
 		Metadata:         wrapped.OperatorsResult.PayloadValues,

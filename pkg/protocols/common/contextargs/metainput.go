@@ -59,7 +59,7 @@ func (metaInput *MetaInput) URL() (*urlutil.URL, error) {
 // Port returns the port of the target
 // if port is not present then empty string is returned
 func (metaInput *MetaInput) Port() string {
-	target, err := urlutil.ParseAbsoluteURL(metaInput.Input, false)
+	target, err := urlutil.ParseAbsoluteURL(NetworkInput(metaInput.Input), false)
 	if err != nil {
 		return ""
 	}
@@ -72,7 +72,7 @@ func (metaInput *MetaInput) Port() string {
 // is provided then it uses a random ksuid as hostname to avoid skipping valid targets
 func (metaInput *MetaInput) Address() string {
 	var hostname, port string
-	target, err := urlutil.ParseAbsoluteURL(metaInput.Target(), false)
+	target, err := urlutil.ParseAbsoluteURL(NetworkInput(metaInput.Target()), false)
 	if err != nil {
 		if metaInput.CustomIP == "" {
 			// since this is used in hosterrorscache we add a random id
@@ -103,7 +103,11 @@ func (metaInput *MetaInput) Address() string {
 			port = "443"
 		}
 	}
-	return net.JoinHostPort(hostname, port)
+	address := net.JoinHostPort(hostname, port)
+	if IsUDPInput(metaInput.Input) {
+		return "udp://" + address
+	}
+	return address
 }
 
 // ID returns a unique id/hash for metainput

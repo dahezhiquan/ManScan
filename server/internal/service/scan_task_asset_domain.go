@@ -28,6 +28,7 @@ import (
 
 	"ManScan/pkg/catalog/config"
 	"ManScan/pkg/projectfile"
+	"ManScan/pkg/protocols/common/contextargs"
 	"ManScan/pkg/utils"
 	"ManScan/server/internal/model/dto"
 	"ManScan/server/internal/pkg/scanruntime"
@@ -138,7 +139,7 @@ func (s *scanTaskService) syncAliveAssetDomainsBeforeScan(ctx context.Context, r
 			probeResult.UnresponsiveFingerprintTargets...,
 		)))
 	}
-	if len(probeResult.CheckedDomains) == 0 {
+	if len(probeResult.CheckedDomains) == 0 && len(probeResult.UnresponsiveFingerprintTargets) == 0 {
 		return nil
 	}
 	if err := ctx.Err(); err != nil {
@@ -496,6 +497,9 @@ func splitAssetServiceAssetObservations(ctx context.Context, observations []repo
 			continue
 		}
 		_, isHTTPAsset := httpEndpointKeys[assetHostPortEndpointKey(endpoint.Host, endpoint.PortNumber)]
+		if normalizeAssetHostPortProtocol(observation.PortProtocol) == "udp" {
+			isHTTPAsset = false
+		}
 		if isHTTPAsset {
 			domainObservations = append(domainObservations, observation)
 		}
@@ -1063,6 +1067,11 @@ func (t assetDomainProbeStatusTransport) RoundTrip(req *http.Request) (*http.Res
 func probeAssetDomainTarget(ctx context.Context, httpClient *retryablehttp.Client, projectCache *assetDomainProjectCache, wappalyzerClient *wappalyzer.Wappalyze, target string, networkRegions []assetDomainNetworkRegion, state *scanruntime.State, globalMatchers *assetDomainPreflightGlobalMatchers, vulnerabilityQueue *vulnerabilityQueue) (assetDomainProbeTargetResult, error) {
 	target = strings.TrimSpace(target)
 	result := assetDomainProbeTargetResult{Target: target}
+	if contextargs.IsUDPInput(target) {
+		// UDP is not an HTTP liveness failure. Only protocol templates may observe it.
+		result.UnresponsiveFingerprintTargets = []assetDomainFingerprintTarget{{Input: target, Domain: target}}
+		return result, nil
+	}
 	for _, probeURL := range assetDomainProbeURLs(target) {
 		if err := ctx.Err(); err != nil {
 			return assetDomainProbeTargetResult{}, err
@@ -1988,6 +1997,9 @@ func dumpAssetDomainResponse(resp *http.Response, data []byte) string {
 }
 
 func assetDomainProbeURLs(target string) []string {
+	if contextargs.IsUDPInput(target) {
+		return nil
+	}
 	target = strings.TrimSpace(target)
 	if target == "" {
 		return nil

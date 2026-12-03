@@ -21,7 +21,7 @@ type JsonFields struct {
 
 // GetJsonFields returns the json fields for the request
 func GetJsonFieldsFromURL(URL string) JsonFields {
-	parsed, err := urlutil.Parse(URL)
+	parsed, err := urlutil.Parse(contextargs.NetworkInput(URL))
 	if err != nil {
 		return JsonFields{}
 	}
@@ -46,6 +46,10 @@ func GetJsonFieldsFromURL(URL string) JsonFields {
 	}
 
 	fields.Host = host
+	if contextargs.IsUDPInput(URL) {
+		fields.Scheme = "udp"
+		fields.URL = URL
+	}
 	return fields
 }
 
@@ -55,7 +59,7 @@ func GetJsonFieldsFromMetaInput(ctx *contextargs.MetaInput) JsonFields {
 	fields := JsonFields{
 		Ip: ctx.CustomIP,
 	}
-	parsed, err := urlutil.Parse(input)
+	parsed, err := urlutil.Parse(contextargs.NetworkInput(input))
 	if err != nil {
 		return fields
 	}
@@ -78,6 +82,10 @@ func GetJsonFieldsFromMetaInput(ctx *contextargs.MetaInput) JsonFields {
 	}
 
 	fields.Host = host
+	if contextargs.IsUDPInput(input) {
+		fields.Scheme = "udp"
+		fields.URL = input
+	}
 	return fields
 }
 

@@ -351,6 +351,8 @@ func (s *Service) mapTarget(input *contextargs.MetaInput) mappedTarget {
 	if skipHTTPDetectionTemplates {
 		preClusterTemplates = loadStats.PreClusterNonHTTPTemplates
 	}
+	finalTemplates = filterTargetTemplates(finalTemplates, input.Input)
+	preClusterTemplates = filterTargetTemplates(preClusterTemplates, input.Input)
 	s.opts.Logger.Info().Msgf("%s 已加载漏洞模版数量：%d", input.Input, len(preClusterTemplates))
 	return mappedTarget{
 		input:                      input,
@@ -522,6 +524,9 @@ func (s *Service) getTagsUsingWappalyzer(input *contextargs.MetaInput) []string 
 }
 
 func (s *Service) getTagsUsingCachedWappalyzer(input *contextargs.MetaInput) ([]string, bool) {
+	if input != nil && contextargs.IsUDPInput(input.Input) {
+		return nil, true
+	}
 	if s == nil || input == nil || s.fingerprintCache == nil {
 		return nil, false
 	}
@@ -577,6 +582,9 @@ func (s *Service) getTagsUsingDetectionTemplates(input *contextargs.MetaInput, s
 	counter := atomic.Uint32{}
 
 	for _, t := range s.techTemplates {
+		if !t.SupportsTarget(input.Input) {
+			continue
+		}
 		if skipHTTP && isHTTPFingerprintTemplate(t) {
 			continue
 		}
@@ -660,4 +668,14 @@ func normalizeAppName(appName string) string {
 		}
 	}
 	return strings.ToLower(strings.TrimSpace(appName))
+}
+
+func filterTargetTemplates(values []*templates.Template, input string) []*templates.Template {
+	result := make([]*templates.Template, 0, len(values))
+	for _, t := range values {
+		if t.SupportsTarget(input) {
+			result = append(result, t)
+		}
+	}
+	return result
 }

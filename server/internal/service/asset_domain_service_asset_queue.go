@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"ManScan/pkg/protocols/common/contextargs"
 	"ManScan/server/internal/model/dto"
 	"ManScan/server/internal/pkg/scanruntime"
 	"ManScan/server/internal/pkg/templateprotocol"
@@ -283,7 +284,9 @@ func (q *assetDomainServiceAssetQueue) flush(batch []repository.AssetDomainServi
 }
 
 func (q *assetDomainServiceAssetQueue) syncCompletedTarget(target string) {
-	if !q.FingerprintStaleSyncEnabled() {
+	// The existing stale sweep covers both transports. A UDP-only scan cannot
+	// invalidate TCP services sharing this endpoint or unrelated UDP templates.
+	if contextargs.IsUDPInput(target) || !q.FingerprintStaleSyncEnabled() {
 		return
 	}
 	q.resolverMu.RLock()

@@ -82,7 +82,7 @@ func (r *Runner) initializeTemplatesHTTPInput() (*hybrid.HybridMap, error) {
 	var reused int
 	var pending []string
 	r.inputProvider.Iterate(func(value *contextargs.MetaInput) bool {
-		if stringsutil.HasPrefixAny(value.Input, "http://", "https://") {
+		if contextargs.IsUDPInput(value.Input) || stringsutil.HasPrefixAny(value.Input, "http://", "https://") {
 			return true
 		}
 		if selectedURL, ok := preflightInputs[value.Input]; ok {

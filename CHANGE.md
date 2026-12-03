@@ -1,3 +1,17 @@
+## 2026-12-03 18:32 端口发现替换裸 IP 并接入 UDP 后续扫描
+
+- 变动目录：`internal/runner/`、`pkg/core/`、`pkg/input/provider/list/`、`pkg/protocols/common/automaticscan/`、`pkg/protocols/common/contextargs/`、`pkg/protocols/javascript/`、`pkg/protocols/utils/`、`pkg/templates/`；同时调整 `server/internal/service/` 和 `server/API.md`。
+- `internal/runner/inputs.go`、`inputs_test.go`：显式 UDP 目标跳过 httpx 初始化，测试没有缓存时也不触发 HTTP 探测。
+- `pkg/core/execute_options.go`、`executors.go`、新增 `udp_target_test.go`：普通扫描按目标协议筛选模板；UDP 不运行 TCP、HTTP 或自包含模板；模板数量与请求估算排除不适用目标，覆盖协议路由和计数。
+- `pkg/input/provider/list/exclusions.go`、`hmap.go`、新增 `udp_target_test.go`：旧 URL 解析器读取不带 UDP 标记的 host:port，同时保留原目标身份；主机、端口、CIDR 禁扫继续匹配 UDP，验证同号 TCP/UDP 的去重和排除。
+- `pkg/protocols/common/automaticscan/automaticscan.go`、`fingerprint_ports.go`、新增 `udp_target_test.go`：UDP 不执行 Wappalyzer 或 TCP 指纹端口预检；指纹与映射后的漏洞模板按协议筛选；通过回环 UDP 服务验证指纹和后续模板实际收发。
+- `pkg/protocols/common/contextargs/contextargs.go`、`metainput.go`、新增 `transport.go`、`transport_test.go`：统一识别 UDP 目标，保持显式端口，供解析边界读取纯端点；主机错误缓存地址区分 TCP 与 UDP，覆盖 IPv4/IPv6 及常用端口。
+- `pkg/protocols/javascript/js.go`：UDP 目标使用发现端口，不按模板候选端口重复执行；提取 IP 并将 UDP 协议写入结果 Scheme，供现有资产逻辑识别。
+- `pkg/protocols/utils/fields.go`、新增 `udp_fields_test.go`：输出字段解析兼容 UDP，保留 URL、IP、端口和协议。
+- `pkg/templates/request_count.go`、新增 `request_count_test.go`：集中定义 UDP 模板适配规则，接受带 udp 标签且无 tcp 标签及其他协议请求的 JavaScript 模板；不适配目标的请求预估为零。
+- 服务端配套：端口发现不直接写入主机和端口资产，结果替换裸 IP；TCP/UDP 均进入后续扫描。无端点时跳过主扫描，旧缓存升级时重置目标断点；资产写入沿用原结果处理，防止 UDP 与同端口 HTTP/TCP 状态串用。
+- 目的与影响：避免原裸 IP 重复扫描，让 UDP 进入后续检测；仅端口发现不再生成资产。既有资产不删除，未开启端口扫描的普通输入保持原行为。详见 `server/PORT_SCAN_PIPELINE.md`。
+
 ## 2026-11-30 17:32 自动指纹复用 TCP 端口探测结果
 
 - 变动目录：`pkg/protocols/common/automaticscan/`。

@@ -5,6 +5,8 @@ import (
 	"regexp"
 	"strings"
 
+	"ManScan/pkg/protocols/common/contextargs"
+
 	"github.com/projectdiscovery/mapcidr/asn"
 	iputil "github.com/projectdiscovery/utils/ip"
 	urlutil "github.com/projectdiscovery/utils/url"
@@ -63,7 +65,7 @@ func (m *ExclusionMatcher) Match(target string) (string, bool) {
 	if m == nil {
 		return "", false
 	}
-	parsed, err := urlutil.ParseURL(target, true)
+	parsed, err := urlutil.ParseURL(contextargs.NetworkInput(target), true)
 	if err != nil {
 		return "", false
 	}
@@ -90,7 +92,7 @@ func (m *ExclusionMatcher) Filter(targets []string) ([]string, []ExcludedTarget)
 }
 
 func parseHostExclusion(value string) (exclusionRule, bool) {
-	parsed, err := urlutil.ParseURL(value, true)
+	parsed, err := urlutil.ParseURL(contextargs.NetworkInput(value), true)
 	if err != nil {
 		return exclusionRule{}, false
 	}

@@ -1048,6 +1048,8 @@ curl "http://127.0.0.1:8686/api/v1/scans?page=1&page_size=10&keyword=demo&status
 
 ### 端口扫描配置 `port_scan`
 
+创建任务页面的独立配置步骤、字段联动与验收要求见 [前端端口扫描需求](FRONTEND_PORT_SCAN_REQUIREMENTS.md)。本次目标替换、UDP 接入与入库规则见 [端口扫描执行链说明](PORT_SCAN_PIPELINE.md)。
+
 创建任务 `POST /api/v1/scans` 新增可选对象 `port_scan`；省略或 `null` 表示关闭。`GET /api/v1/scans/:id/config` 在 `data.config.port_scan` 返回规范化配置；旧任务没有配置时省略该字段。`POST /api/v1/scans/:id/rescan` 和暂停恢复保留该配置，任务删除时清理关联配置。响应外层结构和原错误码不变。
 
 | 字段 | 类型 | 必填 | 默认值与说明 |
@@ -1105,17 +1107,18 @@ curl "http://127.0.0.1:8686/api/v1/scans?page=1&page_size=10&keyword=demo&status
 }
 ```
 
-创建响应仍为 HTTP 202、统一 `{code,message,data}` 封装，`data` 包含 `task`、`log_api`、`stream`、`task_api`。配置错误（非法端口、数值越界、互斥选项、开启扫描同时使用 `offline_http`、网段过大）返回原 `40001` 参数错误；运行中权限不足、SDK 错误或资产保存失败使任务进入 `failed`，通过现有日志接口返回原因，不新增业务错误码。配置获取、重新扫描和删除不存在的任务仍使用原不存在错误码。
+创建响应仍为 HTTP 202、统一 `{code,message,data}` 封装，`data` 包含 `task`、`log_api`、`stream`、`task_api`。配置错误（非法端口、数值越界、互斥选项、开启扫描同时使用 `offline_http`、网段过大）返回原 `40001` 参数错误；端口阶段运行中权限不足、SDK 错误或恢复缓存写入失败使任务进入 `failed`，通过现有日志接口返回原因，不新增业务错误码。配置获取、重新扫描和删除不存在的任务仍使用原不存在错误码。
 
 执行语义：
 
 - 只选择原输入中的裸 IP、CIDR 和 IPv4 末段范围展开的 IP；域名、URL、显式 `IP:端口` 不参与端口发现，保留原扫描流程。未指定独立 `-host` 字段。
 - 禁扫地址来自任务 `exclude_targets`，发包前过滤 IP 和每个端口，主机发现的 TCP 探测端口也受约束；全部排除则不扫描。IPv6 组播发现无法保证不触达禁扫目标，因此有禁扫规则时不能使用 `ipv6_nd`。
-- 发现的 TCP 端点追加到原扫描目标并去重，随后执行原指纹和漏洞链路；UDP 仅入库。原输入不因主机发现无响应而从主扫描中删除。
-- 资产观察写入现有 `manscan_asset_host` 和 `manscan_asset_host_port`；被动结果只插入历史候选，不覆盖现有存活状态/最近存活时间，新候选 `is_alive=false,last_alive_at=NULL` 表示未验证。后续主动阶段仍可能更新其状态。
-- 主任务 `target_count` 保持原输入展开去重数量，不把发现端点混入该数值；追加数量在端口完成事件中展示。
-- 端口扫描日志事件：`port_scan_started`、`port_scan_result`、`port_scan_partial`、`port_scan_completed`、`port_scan_skipped`、`port_scan_cache_reused`、`port_scan_passive`，沿用日志分页和 SSE。端口阶段不混入漏洞请求计数。
-- 暂停/取消会停止 SDK 工作进程；未完成阶段恢复后重新扫描并 upsert 去重，完成阶段复用任务级缓存。达到发送预算的阶段记录可能不完整，不把未发现端口标为关闭。
+- 开启端口扫描后，原输入中的裸 IP（含网段展开的 IP）不再作为主扫描目标；仅保留发现的端点，域名、URL 和原本显式指定的端口目标保持原有流程。TCP 使用 `IP:port`，UDP 内部使用 `udp://IP:port`（IPv6 加方括号）保留协议；两者都进入后续指纹和漏洞扫描。未发现端口的 IP 不回退扫描；全部目标为空时正常跳过主扫描。
+- 端口发现阶段不直接写入 `manscan_asset_host` 或 `manscan_asset_host_port`，主动发现和 Shodan 历史候选均只生成后续扫描目标、运行日志及恢复缓存。主机和端口资产完全依靠后续现有探测、指纹及主扫描结果处理链路写入；仅发现端口不保证最终生成资产记录。
+- UDP 目标跳过 HTTP 存活探测、Wappalyzer 和普通 TCP 模板；使用带 udp 标签且不同时带 tcp 标签的 JavaScript 模板，保持显式发现端口，不自动改成模板默认端口。混合协议模板和不支持 UDP 的模板不对这些目标执行。后续结果取决于本次选中或自动映射的适用模板。UDP 指纹完成不对同地址端口执行跨协议资产失活清理。
+- 主任务 `target_count` 保持原输入展开去重数量，不把发现端点混入该数值；发现的 TCP / UDP 端点数量在端口完成事件中展示。
+- 端口扫描日志事件：`port_scan_started`、`port_scan_result`、`port_scan_partial`、`port_scan_completed`、`port_scan_skipped`、`port_scan_cache_reused`、`port_scan_cache_invalidated`、`port_scan_passive`，沿用日志分页和 SSE。端口阶段不混入漏洞请求计数。
+- 暂停/取消会停止 SDK 工作进程；未完成阶段恢复后重新扫描并对端点去重，完成阶段复用包含 TCP / UDP 协议的 v2 任务级缓存。旧 v1 缓存会重新执行端口发现，并重置与旧目标序号关联的主扫描断点。达到发送预算的阶段记录可能不完整，不把未发现端口标为关闭。
 - 被动查询跳过私网、回环和链路本地地址；HTTP 404 为没有记录，其他请求失败导致任务失败。该模式的速率/并发/超时控制查询请求；重试轮数、阶段等待、端口优先级不参与被动查询。该开关仅控制端口阶段，后续指纹和漏洞扫描仍主动执行。
 
 配置独立存放于 `manscan_scan_task_port_scan`（`task_id` 主键关联主任务，`enabled`、`config_json`），随主任务事务创建/删除。服务启动自动创建/迁移新表；可预先执行 `server/migrations/create_scan_task_port_scan.sql`。SDK 版本、权限、恢复和依赖说明见 [PORT_SCAN.md](PORT_SCAN.md)。

@@ -872,6 +872,11 @@ func (s *scanTaskService) executeTaskPlan(plan *normalizedTaskRequest, runtime *
 	if err != nil {
 		return err
 	}
+	if len(preflightTargets) == 0 {
+		state.SetTemplateCount(0)
+		state.Append("info", "main_scan_skipped", "端口发现后没有可用于后续扫描的目标，已跳过主扫描")
+		return nil
+	}
 	excludeFingerprintTemplates := s.shouldExcludeAssetDomainFingerprintTemplates(plan.Raw, preflightTargets)
 	if err := s.syncAliveAssetDomainsBeforeScan(cmdCtx, plan.Raw, preflightTargets, state, fingerprintCachePath, preflightCachePath, runtime.assetDomainServiceAssetQueue, runtime); err != nil {
 		return fmt.Errorf("扫描前资产处理失败: %w", err)
