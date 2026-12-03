@@ -1147,7 +1147,7 @@ func assetDomainProbeUserAgent(headers []string) string {
 func newAssetDomainWappalyzerHTTPClient(request dto.CreateScanTaskRequest, limiter *ratelimit.Limiter) *retryablehttp.Client {
 	options := retryablehttp.DefaultOptionsSingle
 	options.RetryMax = defaultInt(request.Retries, 1)
-	options.Timeout = time.Duration(defaultInt(request.Timeout, 10)) * time.Second
+	options.Timeout = time.Duration(defaultInt(request.Timeout, defaultScanTimeout)) * time.Second
 	var proxyURL *url.URL
 	if proxyValue := firstCleanString(request.Proxy); proxyValue != "" {
 		if parsedProxyURL, err := url.Parse(proxyValue); err == nil {
@@ -1409,7 +1409,7 @@ func buildAssetDomainFingerprintTemplateCLIArgs(request dto.CreateScanTaskReques
 	appendInt(defaultInt(request.HeadlessTemplateThreads, 10), "-headc")
 	appendInt(defaultInt(request.JSConcurrency, 120), "-jsc")
 	appendInt(defaultInt(request.PayloadConcurrency, 25), "-pc")
-	appendInt(defaultInt(request.Timeout, 10), "--timeout")
+	appendInt(defaultInt(request.Timeout, defaultScanTimeout), "--timeout")
 	appendInt(defaultInt(request.Retries, 1), "--retries")
 	appendInt(defaultInt(request.MaxHostError, 30), "-mhe")
 	appendInt(defaultInt(request.PageTimeout, 20), "--page-timeout")

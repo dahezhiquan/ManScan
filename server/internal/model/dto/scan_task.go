@@ -80,6 +80,8 @@ type CreateScanTaskRequest struct {
 	StatsInterval                 int      `json:"stats_interval"`
 	MetricsPort                   int      `json:"metrics_port"`
 	HTTPStats                     bool     `json:"http_stats"`
+
+	PortScan *PortScanConfig `json:"port_scan,omitempty"`
 }
 
 type ListScanTasksQuery struct {

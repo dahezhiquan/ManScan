@@ -23,7 +23,7 @@ func TestScanTaskRepositoryPersistsPreflightFingerprint(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&entity.ScanTask{}); err != nil {
+	if err := db.AutoMigrate(&entity.ScanTaskPortScan{}, &entity.ScanTask{}); err != nil {
 		t.Fatal(err)
 	}
 	repo := NewScanTaskRepository(db)
@@ -61,7 +61,7 @@ func TestScanTaskRepositoryPersistsNotifyOnStart(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&entity.ScanTask{}); err != nil {
+	if err := db.AutoMigrate(&entity.ScanTaskPortScan{}, &entity.ScanTask{}); err != nil {
 		t.Fatal(err)
 	}
 	repo := NewScanTaskRepository(db)
@@ -88,7 +88,7 @@ func TestScanTaskRepositoryDeleteRemovesTaskAndResult(t *testing.T) {
 		t.Fatalf("gorm.Open() error = %v", err)
 	}
 
-	if err := db.AutoMigrate(&entity.ScanTask{}, &entity.ScanTaskResult{}); err != nil {
+	if err := db.AutoMigrate(&entity.ScanTaskPortScan{}, &entity.ScanTask{}, &entity.ScanTaskResult{}); err != nil {
 		t.Fatalf("AutoMigrate() error = %v", err)
 	}
 
@@ -142,7 +142,7 @@ func TestScanTaskRepositoryStatsUsesPreClusterRequestTotal(t *testing.T) {
 	if err != nil {
 		t.Fatalf("gorm.Open() error = %v", err)
 	}
-	if err := db.AutoMigrate(&entity.ScanTask{}, &entity.ScanTaskResult{}); err != nil {
+	if err := db.AutoMigrate(&entity.ScanTaskPortScan{}, &entity.ScanTask{}, &entity.ScanTaskResult{}); err != nil {
 		t.Fatalf("AutoMigrate() error = %v", err)
 	}
 
@@ -184,7 +184,7 @@ func TestScanTaskRepositoryStatsComparesTextRequestCountsNumerically(t *testing.
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := db.AutoMigrate(&entity.ScanTask{}); err != nil {
+	if err := db.AutoMigrate(&entity.ScanTaskPortScan{}, &entity.ScanTask{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := db.Exec(`CREATE TABLE manscan_task_results (

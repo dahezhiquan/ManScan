@@ -45,7 +45,7 @@ func (r *scanTaskRepository) Create(ctx context.Context, task *entity.ScanTask) 
 
 func (r *scanTaskRepository) FindByID(ctx context.Context, taskID int64) (*entity.ScanTask, error) {
 	var task entity.ScanTask
-	if err := r.db.WithContext(ctx).First(&task, taskID).Error; err != nil {
+	if err := r.db.WithContext(ctx).Preload("PortScan").First(&task, taskID).Error; err != nil {
 		return nil, err
 	}
 	return &task, nil
@@ -195,6 +195,9 @@ func (r *scanTaskRepository) Delete(ctx context.Context, taskIDs []int64) (int64
 		}
 
 		if err := tx.Where("task_id IN ?", taskIDs).Delete(&entity.ScanTaskResult{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("task_id IN ?", taskIDs).Delete(&entity.ScanTaskPortScan{}).Error; err != nil {
 			return err
 		}
 

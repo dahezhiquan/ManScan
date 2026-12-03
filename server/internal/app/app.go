@@ -13,8 +13,10 @@ import (
 	"ManScan/server/config"
 	"ManScan/server/internal/api"
 	"ManScan/server/internal/handler"
+	"ManScan/server/internal/model/entity"
 	authpkg "ManScan/server/internal/pkg/auth"
 	"ManScan/server/internal/pkg/logx"
+	"ManScan/server/internal/pkg/portscan"
 	"ManScan/server/internal/pkg/secretbox"
 	"ManScan/server/internal/repository"
 	"ManScan/server/internal/service"
@@ -56,6 +58,9 @@ func Run() error {
 	templateRepository := repository.NewTemplateRepository(cfg.TemplateDir)
 	templateService := service.NewTemplateService(templateRepository)
 
+	if err := db.AutoMigrate(&entity.ScanTaskPortScan{}); err != nil {
+		return fmt.Errorf("初始化端口扫描配置表失败: %w", err)
+	}
 	scanTaskRepository := repository.NewScanTaskRepository(db)
 	vulnerabilityRepository := repository.NewVulnerabilityRepository(db)
 	assetDomainRepository := repository.NewAssetDomainRepository(db)
@@ -125,6 +130,10 @@ func Run() error {
 		return fmt.Errorf("初始化通知配置表失败: %w", migrationErr)
 	}
 	notificationService := service.NewNotificationService(notificationRepository, templateRepository, service.NewFeishuSender(), logger, cfg.Notification.PublicURL)
+	portScanner, err := portscan.NewWorkerScanner()
+	if err != nil {
+		return fmt.Errorf("初始化端口扫描执行器失败: %w", err)
+	}
 	scanTaskService := service.NewScanTaskService(
 		scanTaskRepository,
 		vulnerabilityRepository,
@@ -135,6 +144,7 @@ func Run() error {
 		templateRepository,
 		logger,
 		cfg.RootDir,
+		portScanner,
 		notificationService,
 	)
 	attackPathTaskRepository := repository.NewAttackPathTaskRepository(db)

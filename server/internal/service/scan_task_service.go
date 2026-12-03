@@ -22,6 +22,7 @@ import (
 	"ManScan/server/internal/model/dto"
 	"ManScan/server/internal/model/entity"
 	"ManScan/server/internal/pkg/logx"
+	"ManScan/server/internal/pkg/portscan"
 	"ManScan/server/internal/pkg/scanruntime"
 	"ManScan/server/internal/pkg/templateprotocol"
 	"ManScan/server/internal/repository"
@@ -59,6 +60,7 @@ var ErrScanTaskRawLogArchiveNotFound = errors.New("扫描原始日志目录不�
 
 const maxBatchScanTaskIDs = 1000
 const defaultScanRateLimit = 500
+const defaultScanTimeout = 5
 
 const (
 	logDirectionForward = "forward"
@@ -66,6 +68,7 @@ const (
 )
 
 type scanTaskService struct {
+	portScanner               portscan.Scanner
 	notifier                  ScanStartNotifier
 	repository                repository.ScanTaskRepository
 	vulnerabilityRepository   repository.VulnerabilityRepository
@@ -116,6 +119,7 @@ func NewScanTaskService(
 	templateRepo repository.TemplateRepository,
 	logger *logx.Logger,
 	rootDir string,
+	portScanner portscan.Scanner,
 	notifiers ...ScanStartNotifier,
 ) ScanTaskService {
 	runtimeDir := filepath.Join(rootDir, "data", "runtime")
@@ -126,6 +130,7 @@ func NewScanTaskService(
 		notifier = notifiers[0]
 	}
 	return &scanTaskService{
+		portScanner:               portScanner,
 		notifier:                  notifier,
 		repository:                repo,
 		vulnerabilityRepository:   vulnerabilityRepo,
@@ -206,8 +211,13 @@ func (s *scanTaskService) createFromNormalizedPlan(ctx context.Context, plan *no
 	}
 
 	request := plan.Raw
+	portConfig, err := portScanEntity(request.PortScan)
+	if err != nil {
+		return nil, err
+	}
 	taskNo := xid.New().String()
 	task := &entity.ScanTask{
+		PortScan:                      portConfig,
 		TaskNo:                        taskNo,
 		Name:                          plan.Name,
 		Description:                   nullableString(plan.Description),
@@ -262,7 +272,7 @@ func (s *scanTaskService) createFromNormalizedPlan(ctx context.Context, plan *no
 		JSConcurrency:                 defaultInt(request.JSConcurrency, 120),
 		PayloadConcurrency:            defaultInt(request.PayloadConcurrency, 25),
 		ProbeConcurrency:              defaultInt(request.ProbeConcurrency, 50),
-		Timeout:                       defaultInt(request.Timeout, 10),
+		Timeout:                       defaultInt(request.Timeout, defaultScanTimeout),
 		Retries:                       defaultInt(request.Retries, 1),
 		MaxHostError:                  defaultInt(request.MaxHostError, 30),
 		NoHostErrors:                  request.NoHostErrors,
@@ -857,6 +867,11 @@ func (s *scanTaskService) executeTaskPlan(plan *normalizedTaskRequest, runtime *
 		state.Append("info", "main_scan_skipped", "所有目标命中禁扫名单，已跳过前置探测与主扫描")
 		return nil
 	}
+	var err error
+	preflightTargets, err = s.scanPortsBeforeTask(cmdCtx, plan.Raw, preflightTargets, runtime)
+	if err != nil {
+		return err
+	}
 	excludeFingerprintTemplates := s.shouldExcludeAssetDomainFingerprintTemplates(plan.Raw, preflightTargets)
 	if err := s.syncAliveAssetDomainsBeforeScan(cmdCtx, plan.Raw, preflightTargets, state, fingerprintCachePath, preflightCachePath, runtime.assetDomainServiceAssetQueue, runtime); err != nil {
 		return fmt.Errorf("扫描前资产处理失败: %w", err)
@@ -1421,6 +1436,19 @@ func (s *scanTaskService) releaseDeletedRuntime(taskID int64) {
 }
 
 func normalizeCreateTaskRequest(request dto.CreateScanTaskRequest) (*normalizedTaskRequest, error) {
+	portConfig, err := portscan.Normalize(request.PortScan)
+	if err != nil {
+		return nil, err
+	}
+	request.PortScan = portConfig
+	if portConfig != nil && portConfig.Enabled {
+		if request.OfflineHTTP {
+			return nil, fmt.Errorf("端口扫描不能与 offline_http 同时开启")
+		}
+		if err := validatePortScanTargetSize(request.Targets, request.InlineTargetsList); err != nil {
+			return nil, err
+		}
+	}
 	collectedTargets, err := collectTargets(request.Targets, request.InlineTargetsList)
 	if err != nil {
 		return nil, err
@@ -1569,8 +1597,13 @@ func normalizedTaskRequestFromTask(task *entity.ScanTask) (*normalizedTaskReques
 	if task == nil {
 		return nil, fmt.Errorf("任务不存在")
 	}
+	portConfig, err := portScanDTO(task.PortScan)
+	if err != nil {
+		return nil, err
+	}
 
 	request := dto.CreateScanTaskRequest{
+		PortScan:                      portConfig,
 		Name:                          task.Name,
 		Description:                   derefString(task.Description),
 		CreatedBy:                     task.CreatedBy,
@@ -1831,7 +1864,7 @@ func buildScanCLIArgs(request dto.CreateScanTaskRequest, taskDir, targetsFile, r
 	appendInt(defaultInt(request.JSConcurrency, 120), "-jsc")
 	appendInt(defaultInt(request.PayloadConcurrency, 25), "-pc")
 	appendInt(defaultInt(request.ProbeConcurrency, 50), "-prc")
-	appendInt(defaultInt(request.Timeout, 10), "--timeout")
+	appendInt(defaultInt(request.Timeout, defaultScanTimeout), "--timeout")
 	appendInt(defaultInt(request.Retries, 1), "--retries")
 	appendInt(defaultInt(request.MaxHostError, 30), "-mhe")
 	appendInt(defaultInt(request.PageTimeout, 20), "--page-timeout")

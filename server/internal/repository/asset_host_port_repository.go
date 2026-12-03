@@ -13,6 +13,7 @@ import (
 )
 
 type AssetHostPortRepository interface {
+	RecordPassiveObservations(ctx context.Context, observations []AssetHostPortObservation, observedAt time.Time) error
 	SyncObservations(ctx context.Context, observations []AssetHostPortObservation, observedAt time.Time) error
 	MarkHTTPPortsInactive(ctx context.Context, observations []AssetHostPortObservation) error
 	MarkServicesInactive(ctx context.Context, ipAddress string, portNumber uint, observed []AssetHostPortObservation) error
@@ -37,16 +38,56 @@ func NewAssetHostPortRepository(db *gorm.DB) AssetHostPortRepository {
 	return &assetHostPortRepository{db: db}
 }
 
+// RecordPassiveObservations inserts historical candidates without changing existing liveness.
+func (r *assetHostPortRepository) RecordPassiveObservations(ctx context.Context, observations []AssetHostPortObservation, observedAt time.Time) error {
+	observations = uniqueAssetHostPortObservations(observations)
+	if len(observations) == 0 {
+		return nil
+	}
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		for _, o := range observations {
+			host := map[string]interface{}{"ip_address": o.IPAddress, "region": o.Region, "scan_created_at": observedAt, "is_alive": false}
+			if err := tx.Table("manscan_asset_host").Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "ip_address"}}, DoNothing: true}).Create(host).Error; err != nil {
+				return err
+			}
+			port := map[string]interface{}{"ip_address": o.IPAddress, "region": o.Region, "port_created_at": observedAt, "port_protocol": o.PortProtocol, "port_number": o.PortNumber, "service_name": "", "is_alive": false}
+			if err := tx.Table("manscan_asset_host_port").Clauses(clause.OnConflict{Columns: []clause.Column{{Name: "ip_address"}, {Name: "port_protocol"}, {Name: "port_number"}, {Name: "service_name"}}, DoNothing: true}).Create(port).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+// MarkHTTPPortsInactive marks existing HTTP services inactive in bounded endpoint batches.
 func (r *assetHostPortRepository) MarkHTTPPortsInactive(ctx context.Context, observations []AssetHostPortObservation) error {
 	observations = uniqueAssetHostPortObservations(observations)
 	if len(observations) == 0 {
 		return nil
 	}
 
+	type endpoint struct {
+		ipAddress  string
+		portNumber uint
+	}
+	seen := make(map[endpoint]struct{}, len(observations))
+	keys := make([][]interface{}, 0, len(observations))
 	for _, observation := range observations {
+		key := endpoint{observation.IPAddress, observation.PortNumber}
+		if _, ok := seen[key]; ok {
+			continue
+		}
+		seen[key] = struct{}{}
+		keys = append(keys, []interface{}{key.ipAddress, key.portNumber})
+	}
+
+	const batchSize = 500
+	for start := 0; start < len(keys); start += batchSize {
+		end := min(start+batchSize, len(keys))
+		// Match endpoint pairs together so ports belonging to other hosts are not updated.
 		if err := r.db.WithContext(ctx).
 			Model(&entity.AssetHostPort{}).
-			Where("ip_address = ? AND port_number = ?", observation.IPAddress, observation.PortNumber).
+			Where("(ip_address, port_number) IN ?", keys[start:end]).
 			Where("(LOWER(COALESCE(service_name, '')) = ? OR LOWER(COALESCE(app_name, '')) = ?)", "http", "http").
 			Update("is_alive", false).Error; err != nil {
 			return err

@@ -81,6 +81,8 @@ type ScanTask struct {
 	StatsInterval                 int        `gorm:"column:stats_interval"`
 	MetricsPort                   int        `gorm:"column:metrics_port"`
 	HTTPStats                     bool       `gorm:"column:http_stats"`
+
+	PortScan *ScanTaskPortScan `gorm:"foreignKey:TaskID;references:ID;constraint:OnDelete:CASCADE"`
 }
 
 func (ScanTask) TableName() string {

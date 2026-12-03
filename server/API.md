@@ -1038,13 +1038,87 @@ curl "http://127.0.0.1:8686/api/v1/scans?page=1&page_size=10&keyword=demo&status
 | `no_interactsh`       | `bool`     | 否  | 禁用当前任务的 Interactsh/OOB 请求，对应 `-no-interactsh`，不能与上述两个字段同时配置 |
 | `rate_limit`          | `int`      | 否  | 每速率窗口请求数，未设置或不大于 0 时默认 500；窗口默认 1 秒 |
 | `template_threads`    | `int`      | 否  | 模板并发数              |
-| `timeout`             | `int`      | 否  | 请求超时，单位秒           |
+| `timeout`             | `int`      | 否  | 超时基础值，单位秒；未设置或不大于 0 时默认 5。用于前置 HTTP 探测超时，并作为主扫描及主动指纹扫描的 `--timeout`（连接超时及其他协议超时的派生基础）；显式正值保持不变，历史任务已保存的值不自动修改 |
 | `project`             | `bool`     | 否  | 启用 Project 请求缓存，对应 `--project` |
 | `project_path`        | `string`   | 否  | Project 缓存目录，对应 `--project-path`，为空时使用默认 `data/project` |
 | `headless`            | `bool`     | 否  | 是否启用 headless，对应 `--headless` |
 | `proxy`               | `string[]` | 否  | 代理列表               |
 
-至少需要提供 `targets` 或 `inline_targets_list` 之一，当前不再限制单次任务的目标数量上限。
+至少需要提供 `targets` 或 `inline_targets_list` 之一。未开启端口扫描时沿用原目标数量规则；`port_scan.enabled=true` 时为限制网段展开和结果内存，单任务输入展开预算及去重后的 IP 数均不得超过 65536。
+
+### 端口扫描配置 `port_scan`
+
+创建任务 `POST /api/v1/scans` 新增可选对象 `port_scan`；省略或 `null` 表示关闭。`GET /api/v1/scans/:id/config` 在 `data.config.port_scan` 返回规范化配置；旧任务没有配置时省略该字段。`POST /api/v1/scans/:id/rescan` 和暂停恢复保留该配置，任务删除时清理关联配置。响应外层结构和原错误码不变。
+
+| 字段 | 类型 | 必填 | 默认值与说明 |
+| --- | --- | --- | --- |
+| `enabled` | bool | 否 | `false`；仅为 `true` 时执行端口扫描 |
+| `port_mode` | string | 否 | `top100`；单选 `top100`、`top1000`、`full`、`custom` |
+| `ports` | string | 条件必填 | `custom` 时必填，如 `80,443,8000-8100`；其他模式不可填写；端口 1～65535，不接受文件路径或协议前缀 |
+| `scan_mode` | string | 否 | `connect`；单选 `connect`（TCP Connect）、`syn`（TCP SYN）、`udp` |
+| `rate` | int | 否 | 随时序模板；范围 1～100000，独立于主扫描速率 |
+| `concurrency` | int | 否 | 随时序模板；范围 1～1000，对应 naabu 内部 worker `Threads/-c`，不是实际在途 TCP 连接数的严格上限 |
+| `syn_workers` | int | 否 | 1，范围 1～256，仅 SYN 模式允许大于 1 |
+| `timeout_ms` | int | 否 | 随时序模板；100～60000 毫秒 |
+| `retries` | int | 否 | 随时序模板；1～10，按 SDK 探测轮数语义，1 表示只执行一轮 |
+| `warm_up_seconds` | int | 否 | 随时序模板；1～30 秒 |
+| `max_runtime_seconds` | int | 否 | 0，范围 0～86400；0 为不限；主动端口发送阶段跨禁扫分组共享预算，不含主机发现，达到预算仍处理已有结果 |
+| `host_discovery` | bool | 否 | `false`；扫描前独立主机发现阶段，需要原始报文权限和可用路由 |
+| `discovery_methods` | string[] | 否 | 开启发现且省略时默认 `icmp_echo,icmp_timestamp,tcp_syn,tcp_ack`；还支持 `arp,ipv6_nd`；显式列表替代默认组合 |
+| `discovery_syn_ports` | string | 否 | 选择 `tcp_syn` 时默认 `80,443`，使用数字列表/范围 |
+| `discovery_ack_ports` | string | 否 | 选择 `tcp_ack` 时默认 `80,443`，使用数字列表/范围 |
+| `verify` | bool | 否 | `false`；TCP 结果复验，UDP 和被动模式不可启用 |
+| `passive` | bool | 否 | `false`；查询固定 Shodan InternetDB 数据源，公网目标 IP 会发送给 Shodan；仅允许 connect 配置，不能同时启用主机发现、复验、智能扫描或非零最大发送时长 |
+| `timing_template` | int | 否 | 3，允许 0～5；省略/null 与显式 0 不同；显式速度和超时字段优先于模板 |
+| `smart_scan` | bool | 否 | `false`；使用 SDK 端口关联模型重排已选端口；不扩大所选端口范围；UDP/被动模式不可启用 |
+| `prediction_threshold` | int | 否 | 20，0～100，智能扫描的最低关联置信度百分比 |
+| `no_port_priority` | bool | 否 | `false`；关闭普通扫描的 top 端口分层优先顺序；启用智能扫描时仍由智能队列决定顺序 |
+
+时序默认值（速率、内部并发、超时毫秒、探测轮数、阶段等待秒）：T0=`10,5,5000,1,5`；T1=`100,10,4000,1,4`；T2=`400,15,3000,2,3`；T3=`1000,25,1000,3,2`；T4=`10000,50,700,2,1`；T5=`30000,100,500,1,1`。数值字段传入 `null` 按省略处理。
+
+请求示例：
+
+```json
+{
+  "name": "IP 端口发现与漏洞扫描",
+  "targets": ["192.0.2.0/30", "example.test"],
+  "exclude_targets": ["192.0.2.2", "192.0.2.1:22"],
+  "port_scan": {
+    "enabled": true,
+    "port_mode": "custom",
+    "ports": "80,443,8080,8443",
+    "scan_mode": "connect",
+    "timing_template": 3,
+    "rate": 300,
+    "concurrency": 25,
+    "syn_workers": 1,
+    "timeout_ms": 1000,
+    "retries": 3,
+    "warm_up_seconds": 2,
+    "max_runtime_seconds": 600,
+    "host_discovery": false,
+    "verify": true,
+    "passive": false,
+    "smart_scan": false,
+    "no_port_priority": false
+  }
+}
+```
+
+创建响应仍为 HTTP 202、统一 `{code,message,data}` 封装，`data` 包含 `task`、`log_api`、`stream`、`task_api`。配置错误（非法端口、数值越界、互斥选项、开启扫描同时使用 `offline_http`、网段过大）返回原 `40001` 参数错误；运行中权限不足、SDK 错误或资产保存失败使任务进入 `failed`，通过现有日志接口返回原因，不新增业务错误码。配置获取、重新扫描和删除不存在的任务仍使用原不存在错误码。
+
+执行语义：
+
+- 只选择原输入中的裸 IP、CIDR 和 IPv4 末段范围展开的 IP；域名、URL、显式 `IP:端口` 不参与端口发现，保留原扫描流程。未指定独立 `-host` 字段。
+- 禁扫地址来自任务 `exclude_targets`，发包前过滤 IP 和每个端口，主机发现的 TCP 探测端口也受约束；全部排除则不扫描。IPv6 组播发现无法保证不触达禁扫目标，因此有禁扫规则时不能使用 `ipv6_nd`。
+- 发现的 TCP 端点追加到原扫描目标并去重，随后执行原指纹和漏洞链路；UDP 仅入库。原输入不因主机发现无响应而从主扫描中删除。
+- 资产观察写入现有 `manscan_asset_host` 和 `manscan_asset_host_port`；被动结果只插入历史候选，不覆盖现有存活状态/最近存活时间，新候选 `is_alive=false,last_alive_at=NULL` 表示未验证。后续主动阶段仍可能更新其状态。
+- 主任务 `target_count` 保持原输入展开去重数量，不把发现端点混入该数值；追加数量在端口完成事件中展示。
+- 端口扫描日志事件：`port_scan_started`、`port_scan_result`、`port_scan_partial`、`port_scan_completed`、`port_scan_skipped`、`port_scan_cache_reused`、`port_scan_passive`，沿用日志分页和 SSE。端口阶段不混入漏洞请求计数。
+- 暂停/取消会停止 SDK 工作进程；未完成阶段恢复后重新扫描并 upsert 去重，完成阶段复用任务级缓存。达到发送预算的阶段记录可能不完整，不把未发现端口标为关闭。
+- 被动查询跳过私网、回环和链路本地地址；HTTP 404 为没有记录，其他请求失败导致任务失败。该模式的速率/并发/超时控制查询请求；重试轮数、阶段等待、端口优先级不参与被动查询。该开关仅控制端口阶段，后续指纹和漏洞扫描仍主动执行。
+
+配置独立存放于 `manscan_scan_task_port_scan`（`task_id` 主键关联主任务，`enabled`、`config_json`），随主任务事务创建/删除。服务启动自动创建/迁移新表；可预先执行 `server/migrations/create_scan_task_port_scan.sql`。SDK 版本、权限、恢复和依赖说明见 [PORT_SCAN.md](PORT_SCAN.md)。
 
 CIDR 网段在任务创建时先展开为全部 IP，再与其他目标合并去重；IPv4 包含网络地址和广播地址。例如 `192.0.2.0/30` 展开为 `192.0.2.0`、`192.0.2.1`、`192.0.2.2`、`192.0.2.3`，重复提交单 IP 或重叠网段不会重复扫描同一 IP。仅裸 CIDR 按网段处理，`https://example.test/24` 等 URL 仍作为 URL。展开后的 IP 分别进行禁扫过滤、前置 HTTP 存活探测、指纹识别、可选截图及主扫描，各阶段仍受对应功能开关约束；不会因此自动枚举全部端口。
 

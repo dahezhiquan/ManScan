@@ -1999,6 +1999,10 @@ func (s *assetHostPortRepositoryStub) MarkHTTPPortsInactive(_ context.Context, o
 	return nil
 }
 
+func (s *assetHostPortRepositoryStub) RecordPassiveObservations(_ context.Context, observations []repository.AssetHostPortObservation, _ time.Time) error {
+	return nil
+}
+
 func (s *assetHostPortRepositoryStub) MarkServicesInactive(_ context.Context, ipAddress string, portNumber uint, observed []repository.AssetHostPortObservation) error {
 	s.staleTargets = append(s.staleTargets, repository.AssetHostPortObservation{IPAddress: ipAddress, PortNumber: portNumber})
 	s.staleObserved = append(s.staleObserved, append([]repository.AssetHostPortObservation(nil), observed...))
