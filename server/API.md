@@ -1065,7 +1065,7 @@ curl "http://127.0.0.1:8686/api/v1/scans?page=1&page_size=10&keyword=demo&status
 | `retries` | int | 否 | 随时序模板；1～10，按 SDK 探测轮数语义，1 表示只执行一轮 |
 | `warm_up_seconds` | int | 否 | 随时序模板；1～30 秒 |
 | `max_runtime_seconds` | int | 否 | 0，范围 0～86400；0 为不限；主动端口发送阶段跨禁扫分组共享预算，不含主机发现，达到预算仍处理已有结果 |
-| `host_discovery` | bool | 否 | `false`；扫描前独立主机发现阶段，需要原始报文权限和可用路由 |
+| `host_discovery` | bool | 否 | `false`；扫描前独立主机发现阶段，需要原始报文权限和可用路由；仅有响应的 IP 进入端口扫描，全部无响应时跳过该组 |
 | `discovery_methods` | string[] | 否 | 开启发现且省略时默认 `icmp_echo,icmp_timestamp,tcp_syn,tcp_ack`；还支持 `arp,ipv6_nd`；显式列表替代默认组合 |
 | `discovery_syn_ports` | string | 否 | 选择 `tcp_syn` 时默认 `80,443`，使用数字列表/范围 |
 | `discovery_ack_ports` | string | 否 | 选择 `tcp_ack` 时默认 `80,443`，使用数字列表/范围 |
@@ -1117,7 +1117,10 @@ curl "http://127.0.0.1:8686/api/v1/scans?page=1&page_size=10&keyword=demo&status
 - 端口发现阶段不直接写入 `manscan_asset_host` 或 `manscan_asset_host_port`，主动发现和 Shodan 历史候选均只生成后续扫描目标、运行日志及恢复缓存。主机和端口资产完全依靠后续现有探测、指纹及主扫描结果处理链路写入；仅发现端口不保证最终生成资产记录。
 - UDP 目标跳过 HTTP 存活探测、Wappalyzer 和普通 TCP 模板；使用带 udp 标签且不同时带 tcp 标签的 JavaScript 模板，保持显式发现端口，不自动改成模板默认端口。混合协议模板和不支持 UDP 的模板不对这些目标执行。后续结果取决于本次选中或自动映射的适用模板。UDP 指纹完成不对同地址端口执行跨协议资产失活清理。
 - 主任务 `target_count` 保持原输入展开去重数量，不把发现端点混入该数值；发现的 TCP / UDP 端点数量在端口完成事件中展示。
-- 端口扫描日志事件：`port_scan_started`、`port_scan_result`、`port_scan_partial`、`port_scan_completed`、`port_scan_skipped`、`port_scan_cache_reused`、`port_scan_cache_invalidated`、`port_scan_passive`，沿用日志分页和 SSE。端口阶段不混入漏洞请求计数。
+- 端口扫描日志事件：`port_scan_started`、`port_scan_host_discovery_started`、`port_scan_host_discovery_completed`、`port_scan_result`、`port_scan_partial`、`port_scan_completed`、`port_scan_skipped`、`port_scan_cache_reused`、`port_scan_cache_invalidated`、`port_scan_passive`，沿用日志分页和 SSE。端口阶段不混入漏洞请求计数。
+- 日志展示文案：开始时为 `端口扫描开始：x 个 IP，模式 connect，端口选择 custom`（数量、模式和端口选择按任务实际配置）；发现端口时为 `发现 192.0.2.1:22/tcp（主动）` 或 `发现 192.0.2.1:22/tcp（被动）`，括号标记主动探测或 Shodan 历史记录来源；阶段结束时为 `端口扫描阶段结束：共发现 x 个 TCP 端口，y 个 UDP 端口`，数量按 IP、端口和协议去重统计。
+- 启用主机发现时，SDK 子进程在实际开始发现时实时输出 `port_scan_host_discovery_started`：`主机发现开始：共 x 个 IP`；所有分组成功完成发现后、端口探测前输出 `port_scan_host_discovery_completed`：`主机发现完成：本次发现 x 个主机，无响应排除 y 个`。通过已有任务日志分页及 SSE 展示，事件字段结构不变；新增事件属于 info 级别，不新增接口或错误码。
+- 主机发现数量按实际参与发现的去重 IP 汇总，禁扫 IP、所选端口全部被禁扫的 IP、域名和 URL 不计入无响应数量。无响应排除数等于参与发现数减去有响应数；每组均只保留有响应 IP，整组无响应时也不再回退扫描。未启用、无可发现目标或复用完成缓存时不生成本次发现开始/完成事件；失败或取消不输出成功完成事件，不把未完成探测的 IP 算作无响应。
 - 暂停/取消会停止 SDK 工作进程；未完成阶段恢复后重新扫描并对端点去重，完成阶段复用包含 TCP / UDP 协议的 v2 任务级缓存。旧 v1 缓存会重新执行端口发现，并重置与旧目标序号关联的主扫描断点。达到发送预算的阶段记录可能不完整，不把未发现端口标为关闭。
 - 被动查询跳过私网、回环和链路本地地址；HTTP 404 为没有记录，其他请求失败导致任务失败。该模式的速率/并发/超时控制查询请求；重试轮数、阶段等待、端口优先级不参与被动查询。该开关仅控制端口阶段，后续指纹和漏洞扫描仍主动执行。
 

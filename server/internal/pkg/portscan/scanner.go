@@ -36,9 +36,17 @@ type Report struct {
 	Targets int  `json:"targets"`
 }
 
+// DiscoveryProgress reports actual host discovery boundaries before port probing.
+type DiscoveryProgress struct {
+	Completed bool `json:"completed"`
+	Targets   int  `json:"targets"`
+	Alive     int  `json:"alive"`
+	Excluded  int  `json:"excluded"`
+}
+
 // Scanner executes the optional stage, emitting accepted results synchronously.
 type Scanner interface {
-	Scan(context.Context, dto.PortScanConfig, []string, []string, func(Finding) error) (Report, error)
+	Scan(context.Context, dto.PortScanConfig, []string, []string, func(Finding) error, func(DiscoveryProgress) error) (Report, error)
 }
 
 type sdkScanner struct {
@@ -88,7 +96,7 @@ func IPs(targets []string, exclusions []string) []string {
 	return ips
 }
 
-func (s *sdkScanner) Scan(ctx context.Context, input dto.PortScanConfig, targets, exclusions []string, emit func(Finding) error) (Report, error) {
+func (s *sdkScanner) Scan(ctx context.Context, input dto.PortScanConfig, targets, exclusions []string, emit func(Finding) error, progress func(DiscoveryProgress) error) (Report, error) {
 	c, err := Normalize(&input)
 	if err != nil {
 		return Report{}, err
@@ -188,38 +196,8 @@ func (s *sdkScanner) Scan(ctx context.Context, input dto.PortScanConfig, targets
 	}
 	// Discover separately so TCP Connect/UDP and scans of <=2 ports retain discovery semantics.
 	if c.HostDiscovery {
-		for i := range groups {
-			if err := scanCtx.Err(); err != nil {
-				return report, err
-			}
-			o := optionsFor(*c, groups[i], exclusions)
-			o.ScanType = runner.SynScan
-			o.OnlyHostDiscovery = true
-			o.Verify = false
-			o.SmartScan = false
-			o.MaxRuntime = 0
-			configureDiscovery(&o, *c, groups[i].blocked)
-			if !hasDiscovery(o) {
-				return report, fmt.Errorf("禁扫规则排除了全部主机发现端口，请选择 ICMP 或其他发现方式")
-			}
-			live := map[string]bool{}
-			o.OnResult = func(hr *result.HostResult) {
-				if hr != nil && allowed[hr.IP] {
-					live[hr.IP] = true
-				}
-			}
-			if err := runSDK(scanCtx, &o); err != nil {
-				return report, err
-			}
-			if len(live) > 0 {
-				filtered := []string{}
-				for _, ip := range groups[i].hosts {
-					if live[ip] {
-						filtered = append(filtered, ip)
-					}
-				}
-				groups[i].hosts = filtered
-			}
+		if err := discoverHosts(scanCtx, *c, groups, exclusions, progress, runSDK); err != nil {
+			return report, err
 		}
 	}
 	var deadline time.Time
@@ -227,6 +205,9 @@ func (s *sdkScanner) Scan(ctx context.Context, input dto.PortScanConfig, targets
 		deadline = time.Now().Add(time.Duration(*c.MaxRuntimeSeconds) * time.Second)
 	}
 	for _, group := range groups {
+		if len(group.hosts) == 0 {
+			continue
+		}
 		if err := scanCtx.Err(); err != nil {
 			if callbackErr != nil {
 				return report, callbackErr
@@ -257,6 +238,80 @@ func (s *sdkScanner) Scan(ctx context.Context, input dto.PortScanConfig, targets
 		return report, callbackErr
 	}
 	return report, ctx.Err()
+}
+
+// discoverHosts filters every group to responsive hosts, including empty results.
+// Counts cover only eligible targets; banned targets never count as unresponsive.
+func discoverHosts(ctx context.Context, c dto.PortScanConfig, groups []targetGroup, exclusions []string, progress func(DiscoveryProgress) error, run func(context.Context, *runner.Options) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	p := DiscoveryProgress{}
+	for _, group := range groups {
+		p.Targets += len(group.hosts)
+	}
+	if p.Targets == 0 {
+		return nil
+	}
+	if progress != nil {
+		if err := progress(p); err != nil {
+			return err
+		}
+	}
+	for i := range groups {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if len(groups[i].hosts) == 0 {
+			continue
+		}
+		o := optionsFor(c, groups[i], exclusions)
+		o.ScanType = runner.SynScan
+		o.OnlyHostDiscovery = true
+		o.Verify = false
+		o.SmartScan = false
+		o.MaxRuntime = 0
+		configureDiscovery(&o, c, groups[i].blocked)
+		if !hasDiscovery(o) {
+			return fmt.Errorf("禁扫规则排除了全部主机发现端口，请选择 ICMP 或其他发现方式")
+		}
+		var mu sync.Mutex
+		live := make(map[string]bool, len(groups[i].hosts))
+		for _, ip := range groups[i].hosts {
+			live[ip] = false
+		}
+		o.OnResult = func(hr *result.HostResult) {
+			if hr != nil {
+				mu.Lock()
+				if _, allowed := live[hr.IP]; allowed {
+					live[hr.IP] = true
+				}
+				mu.Unlock()
+			}
+		}
+		if err := run(ctx, &o); err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		filtered := []string{}
+		mu.Lock()
+		for _, ip := range groups[i].hosts {
+			if live[ip] {
+				filtered = append(filtered, ip)
+			}
+		}
+		mu.Unlock()
+		p.Alive += len(filtered)
+		groups[i].hosts = filtered
+	}
+	p.Completed = true
+	p.Excluded = p.Targets - p.Alive
+	if progress != nil {
+		return progress(p)
+	}
+	return nil
 }
 
 func runSDK(ctx context.Context, options *runner.Options) (err error) {

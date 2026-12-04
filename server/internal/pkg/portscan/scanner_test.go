@@ -2,6 +2,7 @@ package portscan
 
 import (
 	"context"
+	"errors"
 	"net"
 	"reflect"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 
 	"ManScan/server/internal/model/dto"
 	"github.com/projectdiscovery/naabu/v2/pkg/protocol"
+	"github.com/projectdiscovery/naabu/v2/pkg/result"
 	"github.com/projectdiscovery/naabu/v2/pkg/runner"
 )
 
@@ -118,7 +120,7 @@ func TestNaabuConnectAndExcludedPort(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
 	var found []Finding
-	_, err = NewScanner().Scan(ctx, c, []string{"127.0.0.1", "example.test"}, []string{blocked.Addr().String()}, func(f Finding) error { found = append(found, f); return nil })
+	_, err = NewScanner().Scan(ctx, c, []string{"127.0.0.1", "example.test"}, []string{blocked.Addr().String()}, func(f Finding) error { found = append(found, f); return nil }, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,5 +133,119 @@ func TestNaabuConnectAndExcludedPort(t *testing.T) {
 	if conn, err := blocked.Accept(); err == nil {
 		conn.Close()
 		t.Fatal("excluded port was contacted")
+	}
+}
+
+func TestPortScanDiscoveryProgressAndFiltering(t *testing.T) {
+	c, err := Normalize(&dto.PortScanConfig{Enabled: true, HostDiscovery: true, DiscoveryMethods: []string{"icmp_echo"}, PortMode: "custom", Ports: "80,443"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, allSilent := range []bool{false, true} {
+		t.Run(strconv.FormatBool(allSilent), func(t *testing.T) {
+			// One banned IP and one fully banned endpoint set must not count as silent hosts.
+			groups, err := groupsFor(context.Background(), *c, IPs([]string{"192.0.2.1", "192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4", "192.0.2.5"}, []string{"192.0.2.4"}), []string{"192.0.2.1:443", "192.0.2.5:80", "192.0.2.5:443"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var events []DiscoveryProgress
+			calls := 0
+			err = discoverHosts(context.Background(), *c, groups, nil, func(p DiscoveryProgress) error {
+				events = append(events, p)
+				return nil
+			}, func(_ context.Context, o *runner.Options) error {
+				if len(events) != 1 || events[0].Completed {
+					t.Fatal("start event must precede discovery")
+				}
+				calls++
+				if !o.OnlyHostDiscovery || o.Verify || o.SmartScan || o.MaxRuntime != 0 {
+					t.Fatal("invalid discovery options")
+				}
+				if !allSilent && o.Host[0] == "192.0.2.1" {
+					o.OnResult(&result.HostResult{IP: "192.0.2.1"})
+					o.OnResult(&result.HostResult{IP: "192.0.2.1"})
+				}
+				o.OnResult(&result.HostResult{IP: "192.0.2.99"})
+				o.OnResult(nil)
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			alive := 1
+			if allSilent {
+				alive = 0
+			}
+			want := []DiscoveryProgress{{Targets: 3}, {Completed: true, Targets: 3, Alive: alive, Excluded: 3 - alive}}
+			if calls != 2 || !reflect.DeepEqual(events, want) {
+				t.Fatalf("calls=%d events=%+v", calls, events)
+			}
+			remaining := 0
+			for _, g := range groups {
+				remaining += len(g.hosts)
+			}
+			if remaining != alive || len(groups[1].hosts) != 0 {
+				t.Fatalf("silent hosts retained: %+v", groups)
+			}
+		})
+	}
+}
+
+func TestPortScanDiscoveryDoesNotCompleteOnFailure(t *testing.T) {
+	c, err := Normalize(&dto.PortScanConfig{HostDiscovery: true, DiscoveryMethods: []string{"icmp_echo"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"sdk", "cancel", "callback", "empty", "cancel_before"} {
+		t.Run(mode, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			groups := []targetGroup{{hosts: []string{"192.0.2.1"}}}
+			if mode == "empty" {
+				groups = nil
+			}
+			if mode == "cancel_before" {
+				cancel()
+			}
+			failure := errors.New("fixture failure")
+			var events []DiscoveryProgress
+			calls := 0
+			err := discoverHosts(ctx, *c, groups, nil, func(p DiscoveryProgress) error {
+				events = append(events, p)
+				if mode == "callback" {
+					return failure
+				}
+				return nil
+			}, func(context.Context, *runner.Options) error {
+				calls++
+				if mode == "cancel" {
+					cancel()
+					return nil
+				}
+				return failure
+			})
+			for _, p := range events {
+				if p.Completed {
+					t.Fatal("failure reported completion")
+				}
+			}
+			switch mode {
+			case "empty":
+				if err != nil || calls != 0 || len(events) != 0 {
+					t.Fatalf("empty: %v %+v", err, events)
+				}
+			case "cancel", "cancel_before":
+				if !errors.Is(err, context.Canceled) {
+					t.Fatalf("error=%v", err)
+				}
+			default:
+				if !errors.Is(err, failure) {
+					t.Fatalf("error=%v", err)
+				}
+			}
+			if (mode == "callback" || mode == "cancel_before") && calls != 0 {
+				t.Fatal("scan proceeded after cancellation")
+			}
+		})
 	}
 }

@@ -22,10 +22,11 @@ type workerRequest struct {
 	Targets, Exclusions []string
 }
 type workerEvent struct {
-	Kind    string   `json:"kind"`
-	Finding *Finding `json:"finding,omitempty"`
-	Report  *Report  `json:"report,omitempty"`
-	Error   string   `json:"error,omitempty"`
+	Kind      string             `json:"kind"`
+	Finding   *Finding           `json:"finding,omitempty"`
+	Report    *Report            `json:"report,omitempty"`
+	Discovery *DiscoveryProgress `json:"discovery,omitempty"`
+	Error     string             `json:"error,omitempty"`
 }
 type workerScanner struct{ executable string }
 
@@ -40,6 +41,10 @@ func NewWorkerScanner() (Scanner, error) {
 
 // RunWorker serves one SDK request. It does not load the HTTP server or database.
 func RunWorker(ctx context.Context, input io.Reader, output io.Writer) error {
+	return runWorker(ctx, input, output, NewScanner())
+}
+
+func runWorker(ctx context.Context, input io.Reader, output io.Writer, scanner Scanner) error {
 	var req workerRequest
 	decoder := json.NewDecoder(io.LimitReader(input, 32<<20))
 	decoder.DisallowUnknownFields()
@@ -47,14 +52,18 @@ func RunWorker(ctx context.Context, input io.Reader, output io.Writer) error {
 		return err
 	}
 	encoder := json.NewEncoder(output)
-	report, err := NewScanner().Scan(ctx, req.Config, req.Targets, req.Exclusions, func(f Finding) error { return encoder.Encode(workerEvent{Kind: "finding", Finding: &f}) })
+	report, err := scanner.Scan(ctx, req.Config, req.Targets, req.Exclusions, func(f Finding) error {
+		return encoder.Encode(workerEvent{Kind: "finding", Finding: &f})
+	}, func(p DiscoveryProgress) error {
+		return encoder.Encode(workerEvent{Kind: "discovery", Discovery: &p})
+	})
 	if err != nil {
 		return errors.Join(err, encoder.Encode(workerEvent{Kind: "error", Error: err.Error()}))
 	}
 	return encoder.Encode(workerEvent{Kind: "done", Report: &report})
 }
 
-func (s *workerScanner) Scan(ctx context.Context, c dto.PortScanConfig, targets, exclusions []string, emit func(Finding) error) (Report, error) {
+func (s *workerScanner) Scan(ctx context.Context, c dto.PortScanConfig, targets, exclusions []string, emit func(Finding) error, progress func(DiscoveryProgress) error) (Report, error) {
 	data, err := json.Marshal(workerRequest{c, targets, exclusions})
 	if err != nil {
 		return Report{}, err
@@ -86,6 +95,12 @@ func (s *workerScanner) Scan(ctx context.Context, c dto.PortScanConfig, targets,
 			break
 		}
 		switch event.Kind {
+		case "discovery":
+			if event.Discovery == nil {
+				err = fmt.Errorf("主机发现进度为空")
+			} else if progress != nil {
+				err = progress(*event.Discovery)
+			}
 		case "finding":
 			if event.Finding == nil {
 				err = fmt.Errorf("端口扫描结果为空")

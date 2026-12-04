@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,10 +18,18 @@ import (
 )
 
 type portScannerStub struct {
-	run func(context.Context, dto.PortScanConfig, []string, []string, func(portscan.Finding) error) (portscan.Report, error)
+	progress []portscan.DiscoveryProgress
+	run      func(context.Context, dto.PortScanConfig, []string, []string, func(portscan.Finding) error) (portscan.Report, error)
 }
 
-func (s portScannerStub) Scan(ctx context.Context, c dto.PortScanConfig, targets, excluded []string, emit func(portscan.Finding) error) (portscan.Report, error) {
+func (s portScannerStub) Scan(ctx context.Context, c dto.PortScanConfig, targets, excluded []string, emit func(portscan.Finding) error, progress func(portscan.DiscoveryProgress) error) (portscan.Report, error) {
+	for _, p := range s.progress {
+		if progress != nil {
+			if err := progress(p); err != nil {
+				return portscan.Report{}, err
+			}
+		}
+	}
 	return s.run(ctx, c, targets, excluded, emit)
 }
 
@@ -239,5 +248,62 @@ func TestPortScanUDPCompletionDoesNotInvalidateTCP(t *testing.T) {
 	queue.CloseAndWait()
 	if len(ports.staleTargets) != 0 {
 		t.Fatalf("unexpected cross-protocol stale update: %v", ports.staleTargets)
+	}
+}
+
+func TestPortScanDiscoveryLogsReachFrontend(t *testing.T) {
+	for _, alive := range []int{0, 1} {
+		state, err := scanruntime.NewState(910, "discovery", "fixture", 2, t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer state.Close()
+		subscriber, unsubscribe := state.Subscribe()
+		defer unsubscribe()
+		svc := &scanTaskService{portScanner: portScannerStub{
+			progress: []portscan.DiscoveryProgress{{Targets: 2}, {Completed: true, Targets: 2, Alive: alive, Excluded: 2 - alive}},
+			run: func(context.Context, dto.PortScanConfig, []string, []string, func(portscan.Finding) error) (portscan.Report, error) {
+				return portscan.Report{}, nil
+			},
+		}}
+		runtime := newScanTaskRuntime(state)
+		request := dto.CreateScanTaskRequest{PortScan: &dto.PortScanConfig{Enabled: true, HostDiscovery: true}}
+		inputs := []string{"192.0.2.1", "192.0.2.2"}
+		if _, err := svc.scanPortsBeforeTask(context.Background(), request, inputs, runtime); err != nil {
+			t.Fatal(err)
+		}
+		check := func(events []scanruntime.TaskLogEvent) {
+			t.Helper()
+			if len(events) != 4 || events[0].Type != "port_scan_started" || events[1].Type != "port_scan_host_discovery_started" || events[2].Type != "port_scan_host_discovery_completed" || events[3].Type != "port_scan_completed" {
+				t.Fatalf("unexpected events: %+v", events)
+			}
+			want := fmt.Sprintf("主机发现完成：本次发现 %d 个主机，无响应排除 %d 个", alive, 2-alive)
+			if events[1].Message != "主机发现开始：共 2 个 IP" || events[2].Message != want {
+				t.Fatalf("unexpected discovery logs: %+v", events[1:3])
+			}
+		}
+		check(scanruntime.FilterFrontendLogEvents(state.EventsSince(0, 100).Events))
+		check(state.FrontendEventsBefore(0, 100).Events)
+		stored, _, _, err := scanruntime.ReadFrontendLogEventsBeforeFromFile(state.LogFilePath, 0, 100)
+		if err != nil {
+			t.Fatal(err)
+		}
+		check(stored)
+		var streamed []scanruntime.TaskLogEvent
+		for i := 0; i < 4; i++ {
+			select {
+			case event := <-subscriber:
+				streamed = append(streamed, event)
+			case <-time.After(time.Second):
+				t.Fatal("missing discovery event on live stream")
+			}
+		}
+		check(scanruntime.FilterFrontendLogEvents(streamed))
+		if _, err := svc.scanPortsBeforeTask(context.Background(), request, inputs, runtime); err != nil {
+			t.Fatal(err)
+		}
+		if events := state.EventsSince(0, 100).Events; len(events) != 5 || events[4].Type != "port_scan_cache_reused" {
+			t.Fatalf("cached stage repeated discovery logs: %+v", events)
+		}
 	}
 }

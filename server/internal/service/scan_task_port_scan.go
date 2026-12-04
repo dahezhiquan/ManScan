@@ -165,7 +165,18 @@ func (s *scanTaskService) scanPortsBeforeTask(ctx context.Context, request dto.C
 			discovered = append(discovered, endpoint)
 			tcpCount++
 		}
-		state.Append("info", "port_scan_result", fmt.Sprintf("发现 %s/%s（被动历史记录=%t），交由后续扫描处理", endpoint, f.Protocol, f.Passive))
+		source := "主动"
+		if f.Passive {
+			source = "被动"
+		}
+		state.Append("info", "port_scan_result", fmt.Sprintf("发现 %s/%s（%s）", endpoint, f.Protocol, source))
+		return nil
+	}, func(p portscan.DiscoveryProgress) error {
+		if p.Completed {
+			state.Append("info", "port_scan_host_discovery_completed", fmt.Sprintf("主机发现完成：本次发现 %d 个主机，无响应排除 %d 个", p.Alive, p.Excluded))
+		} else {
+			state.Append("info", "port_scan_host_discovery_started", fmt.Sprintf("主机发现开始：共 %d 个 IP", p.Targets))
+		}
 		return nil
 	})
 	if runtime.IsPauseRequested() {
@@ -188,7 +199,7 @@ func (s *scanTaskService) scanPortsBeforeTask(ctx context.Context, request dto.C
 	if err := os.Rename(path+".tmp", path); err != nil {
 		return nil, err
 	}
-	state.Append("info", "port_scan_completed", fmt.Sprintf("端口扫描阶段结束：以 %d 个 TCP 和 %d 个 UDP 端点替换原裸 IP，资产由后续扫描写入", tcpCount, udpCount))
+	state.Append("info", "port_scan_completed", fmt.Sprintf("端口扫描阶段结束：共发现 %d 个 TCP 端口，%d 个 UDP 端口", tcpCount, udpCount))
 	return replacePortScanTargets(targets, discovered, request.ExcludeTargets), nil
 }
 
