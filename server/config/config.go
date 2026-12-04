@@ -22,6 +22,7 @@ type runtimeConfigFile struct {
 	Auth         AuthConfig         `yaml:"auth"`
 	AI           AIConfig           `yaml:"ai"`
 	Notification NotificationConfig `yaml:"notification"`
+	EIP          EIPConfig          `yaml:"eip"`
 }
 
 type Config struct {
@@ -33,6 +34,12 @@ type Config struct {
 	Auth         AuthConfig
 	AI           AIConfig
 	Notification NotificationConfig
+	EIP          EIPConfig
+}
+
+// EIPConfig 指定 EIP 接口的平台地址，不保存令牌。
+type EIPConfig struct {
+	PlatformURL string `yaml:"platform_url"`
 }
 
 // AIConfig configures the local Claude CLI adapter and its AI Force upstream.
@@ -135,6 +142,7 @@ func Load() (*Config, error) {
 		Auth:         fileConfig.Auth,
 		AI:           fileConfig.AI,
 		Notification: fileConfig.Notification,
+		EIP:          fileConfig.EIP,
 	}, nil
 }
 

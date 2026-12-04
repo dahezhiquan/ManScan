@@ -95,6 +95,10 @@ func Run() error {
 	scheduledJobRunRepository := repository.NewScheduledJobRunRepository(db)
 	jobHandlerRegistry := service.NewJobHandlerRegistry()
 	apiKeyRateLimiter := service.NewAPIKeyRateLimiter(thirdPartyAPIKeyService)
+	eipSyncRepository := repository.NewAssetConfigCenterSyncRepository(db)
+	if err := jobHandlerRegistry.Register(jobhandlers.NewEIPSyncHandler(cfg.EIP.PlatformURL, eipSyncRepository, thirdPartyAPIKeyService, apiKeyRateLimiter)); err != nil {
+		return fmt.Errorf("注册 EIP 禁扫同步定时任务处理器失败: %w", err)
+	}
 	vulnerabilityAlerts := service.NewVulnerabilityAlertService(vulnerabilityIntelligenceRepository,
 		repository.NewVulnerabilityAlertRepository(cfg.RootDir), thirdPartyAPIKeyService, apiKeyRateLimiter)
 	if err := jobHandlerRegistry.Register(jobhandlers.NewCVEFileNamesHandler(cfg.RootDir, thirdPartyAPIKeyService, apiKeyRateLimiter)); err != nil {

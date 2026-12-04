@@ -10,6 +10,7 @@ import (
 func TestLoadNotificationAndAIConfiguration(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.yaml")
 	content := "mysql:\n  username: test\n  host: localhost\n  port: 3306\n  database: test\nauth:\n  jwt_secret: " + strings.Repeat("a", 32) + "\n  api_key_encryption_key: " + strings.Repeat("b", 32) + "\nai:\n  platform_host: ai.example.test\nnotification:\n  public_url: https://app.example.test/\n"
+	content += "eip:\n  platform_url: http://eip.example.test:8080/\n"
 	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
 		t.Fatal(err)
 	}
@@ -18,6 +19,9 @@ func TestLoadNotificationAndAIConfiguration(t *testing.T) {
 	cfg, err := Load()
 	if err != nil || cfg.AI.PlatformHost != "ai.example.test" || cfg.Notification.PublicURL != "https://app.example.test" {
 		t.Fatalf("Load() = %+v, error = %v", cfg, err)
+	}
+	if cfg.EIP.PlatformURL != "http://eip.example.test:8080/" {
+		t.Fatal("EIP platform URL was not loaded from configuration")
 	}
 	t.Setenv("MANSCAN_PUBLIC_URL", "https://override.example.test")
 	cfg, err = Load()

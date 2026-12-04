@@ -3087,6 +3087,32 @@ curl -L -OJ \
 
 需要发出外部请求的处理器必须复用服务启动时创建并注入的 `service.APIKeyRateLimiter`：配置 `api_key_id` 时，在每一次实际请求前调用 `Wait(ctx, apiKeyID)`，包括额外遍历、回退和重试请求。不得为单个任务或执行实例独立创建限流器，否则无法共享额度。限流配置读取失败时返回错误，不绕过限流发送请求。
 
+### 内置任务：外网 EIP 禁扫名单同步
+
+- 任务类型：`eip.scan_disabled.sync`，已接入通用定时任务及执行记录接口。
+- 执行计划示例：每小时整点执行（`0 * * * *`，`Asia/Shanghai`），单次总超时 600 秒；通过通用定时任务接口创建并注册，可在任务管理中调整。
+- 请求参数：沿用 `POST /api/v1/scheduled-jobs`、`PUT /api/v1/scheduled-jobs/:id`；`job_type=eip.scan_disabled.sync`，`config_json` 为字符串 `"{}"`。本任务执行时要求配置有效的正整数 `api_key_id`，对应 `manscan_third_party_api_keys.id`；其他参数类型和必填规则同通用接口。
+- 平台配置：在服务端实际使用的本地 YAML 配置中设置 `eip.platform_url`，例如 `eip: {platform_url: "http://example.test:8080/"}`。填写目标平台根地址；程序自动拼接 `/vnetadmin/api/eip/instance/list`。只接受 HTTP(S) 根地址，不接受凭据、子路径、查询参数或片段。实际平台地址仅放在不提交的部署配置中；任务 JSON 和数据库记录不能重定向请求，HTTP 重定向不会被跟随。
+- 凭据：每次执行直接使用定时任务自身的 `api_key_id`，按 `manscan_third_party_api_keys.id` 查询并通过现有服务解密 `encrypted_key`。不按 `platform_url` 搜索或自动选择其他密钥，也不使用 `MANSCAN_EIP_API_URL`、`MANSCAN_EIP_API_TOKEN`。每页请求使用同一个任务 `api_key_id` 参与共享限流。通过第三方 API Key 管理保存令牌本身（不含 `Bearer ` 前缀），不要向密文字段写入明文；令牌更新后下次执行自动生效。请求地址仍由本地 `eip.platform_url` 指定，修改该地址后需要重启。
+- 密钥异常：任务未关联 `api_key_id`、ID 非正整数、对应记录不存在、空密钥或解密失败时，执行记录标记失败，不请求 EIP 接口、不修改禁扫配置，也不回退到其他密钥；平台地址未配置或非法同样会停止执行。
+- 外部请求：使用 POST 与 `Content-Type: application/json`、`Authorization: Bearer <token>`；每页请求参数为 `{"pageNo":1,"pageSize":500,"order":"desc","orderBy":"createTime","region":["hb-fsg"]}`，`pageNo` 从 1 递增，按响应 `page.totalCount` 和实际 `page.pageSize` 查询全部分页。每次请求（含读取响应）超时 30 秒，响应体上限 8 MiB，单次最多处理 100000 条源记录；超过限制时失败并保留原数据。
+- 完整性保护：仅接受 `success=true`、完整分页元数据及数组 `data`；每页条数必须与总量、实际页大小相符。总量或页大小变化、页码错位、重复记录 ID、重复分页、非法 IP、请求失败或取消均在写库前停止。IP 去重并规范化；不会因为数据库已有某页 IP 就提前结束。
+- 写入规则：完整查询成功后，在一个事务内同步 `manscan_asset_config_centers`。`item_name` 为 `data[].eip`，`big_category=scanDisabled`、`small_category=外网EIP对外售卖`、`status=enabled`；新增记录不写 `description`，已有记录保留描述和 ID，并恢复指定大分类及启用状态。重复执行不会重复新增。
+- 删除规则：只删除 `small_category=外网EIP对外售卖` 且 IP 不在本次完整查询结果中的记录，不附加大分类或状态条件。若接口明确成功返回 `data=[]` 且 `totalCount=0`，清空该小分类。其他小分类不删除、不修改。
+- 唯一键冲突：若其他小分类已有同一 `(item_name, big_category)`，新增会触发数据库约束，本次整体回滚并报错，不覆盖其他小分类。需先确认冲突条目的归属，再重新触发。
+- 响应格式：新增/编辑仍返回统一 `code/message/data`，任务字段同通用接口；执行记录使用 `fetching`、`syncing`、`finished` 进度阶段，完成说明包含去重 IP 数和新增、更新、删除条数，不产生下载文件。
+- 错误说明：创建/编辑时的 JSON、配置校验和权限错误沿用通用定时任务接口错误码；外部请求或写库错误在异步执行记录中体现为 `failed` 和 `error_message`，总超时为 `timeout`，取消为 `cancelled`，不新增 HTTP 错误码。任何写库失败回滚整批数据；进度写入在事务提交后失败时，数据可能已成功同步，可安全重试。
+
+创建示例（先配置平台根地址，并将示例中的 api_key_id=7 替换为实际关联的密钥记录 ID）：
+
+~~~bash
+curl -X POST 'http://127.0.0.1:8686/api/v1/scheduled-jobs' \
+  -H 'Authorization: Bearer <access_token>' \
+  -H 'Content-Type: application/json' \
+  -d '{"name":"外网 EIP 禁扫名单同步","job_type":"eip.scan_disabled.sync","cron_expr":"0 * * * *","timezone":"Asia/Shanghai","enabled":true,"api_key_id":7,"config_json":"{}","concurrency_policy":"forbid","timeout_seconds":600}'
+~~~
+
+
 ### 内置任务：CVE 文件名同步
 
 - `job_type`：`cve_file_names.sync`
