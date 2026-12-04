@@ -1058,19 +1058,19 @@ curl "http://127.0.0.1:8686/api/v1/scans?page=1&page_size=10&keyword=demo&status
 | `port_mode` | string | 否 | `top100`；单选 `top100`、`top1000`、`full`、`custom` |
 | `ports` | string | 条件必填 | `custom` 时必填，如 `80,443,8000-8100`；其他模式不可填写；端口 1～65535，不接受文件路径或协议前缀 |
 | `scan_mode` | string | 否 | `connect`；单选 `connect`（TCP Connect）、`syn`（TCP SYN）、`udp` |
-| `rate` | int | 否 | 随时序模板；范围 1～100000，独立于主扫描速率 |
-| `concurrency` | int | 否 | 随时序模板；范围 1～1000，对应 naabu 内部 worker `Threads/-c`，不是实际在途 TCP 连接数的严格上限 |
+| `rate` | int | 否 | 随时序模板；范围 1～100000，独立于主扫描速率；主动模式控制端口探测速率，被动模式传给 naabu 的 InternetDB 查询限流器 |
+| `concurrency` | int | 否 | 随时序模板；范围 1～1000，对应 naabu 内部 worker `Threads/-c`，不是实际在途 TCP 连接数的严格上限；被动 HTTP 查询的并发容量由 naabu 按 `rate` 和系统资源决定，不由此字段单独控制 |
 | `syn_workers` | int | 否 | 1，范围 1～256，仅 SYN 模式允许大于 1 |
-| `timeout_ms` | int | 否 | 随时序模板；100～60000 毫秒 |
-| `retries` | int | 否 | 随时序模板；1～10，按 SDK 探测轮数语义，1 表示只执行一轮 |
-| `warm_up_seconds` | int | 否 | 随时序模板；1～30 秒 |
+| `timeout_ms` | int | 否 | 随时序模板；100～60000 毫秒；控制主动端口探测，不覆盖 naabu 被动 HTTP 客户端默认的 30 秒超时配置 |
+| `retries` | int | 否 | 随时序模板；1～10，按 SDK 主动探测轮数语义，1 表示只执行一轮；不控制被动 HTTP 重试 |
+| `warm_up_seconds` | int | 否 | 随时序模板；1～30 秒；不参与被动查询 |
 | `max_runtime_seconds` | int | 否 | 0，范围 0～86400；0 为不限；主动端口发送阶段跨禁扫分组共享预算，不含主机发现，达到预算仍处理已有结果 |
 | `host_discovery` | bool | 否 | `false`；扫描前独立主机发现阶段，需要原始报文权限和可用路由；仅有响应的 IP 进入端口扫描，全部无响应时跳过该组 |
 | `discovery_methods` | string[] | 否 | 开启发现且省略时默认 `icmp_echo,icmp_timestamp,tcp_syn,tcp_ack`；还支持 `arp,ipv6_nd`；显式列表替代默认组合 |
 | `discovery_syn_ports` | string | 否 | 选择 `tcp_syn` 时默认 `80,443`，使用数字列表/范围 |
 | `discovery_ack_ports` | string | 否 | 选择 `tcp_ack` 时默认 `80,443`，使用数字列表/范围 |
 | `verify` | bool | 否 | `false`；TCP 结果复验，UDP 和被动模式不可启用 |
-| `passive` | bool | 否 | `false`；查询固定 Shodan InternetDB 数据源，公网目标 IP 会发送给 Shodan；仅允许 connect 配置，不能同时启用主机发现、复验、智能扫描或非零最大发送时长 |
+| `passive` | bool | 否 | `false`；通过 naabu SDK 的被动流式模式查询固定 Shodan InternetDB 数据源，公网目标 IP 会发送给 Shodan；单个 IP 查询失败跳过并继续其他 IP；仅允许 connect 配置，不能同时启用主机发现、复验、智能扫描或非零最大发送时长 |
 | `timing_template` | int | 否 | 3，允许 0～5；省略/null 与显式 0 不同；显式速度和超时字段优先于模板 |
 | `smart_scan` | bool | 否 | `false`；使用 SDK 端口关联模型重排已选端口；不扩大所选端口范围；UDP/被动模式不可启用 |
 | `prediction_threshold` | int | 否 | 20，0～100，智能扫描的最低关联置信度百分比 |
@@ -1122,7 +1122,9 @@ curl "http://127.0.0.1:8686/api/v1/scans?page=1&page_size=10&keyword=demo&status
 - 启用主机发现时，SDK 子进程在实际开始发现时实时输出 `port_scan_host_discovery_started`：`主机发现开始：共 x 个 IP`；所有分组成功完成发现后、端口探测前输出 `port_scan_host_discovery_completed`：`主机发现完成：本次发现 x 个主机，无响应排除 y 个`。通过已有任务日志分页及 SSE 展示，事件字段结构不变；新增事件属于 info 级别，不新增接口或错误码。
 - 主机发现数量按实际参与发现的去重 IP 汇总，禁扫 IP、所选端口全部被禁扫的 IP、域名和 URL 不计入无响应数量。无响应排除数等于参与发现数减去有响应数；每组均只保留有响应 IP，整组无响应时也不再回退扫描。未启用、无可发现目标或复用完成缓存时不生成本次发现开始/完成事件；失败或取消不输出成功完成事件，不把未完成探测的 IP 算作无响应。
 - 暂停/取消会停止 SDK 工作进程；未完成阶段恢复后重新扫描并对端点去重，完成阶段复用包含 TCP / UDP 协议的 v2 任务级缓存。旧 v1 缓存会重新执行端口发现，并重置与旧目标序号关联的主扫描断点。达到发送预算的阶段记录可能不完整，不把未发现端口标为关闭。
-- 被动查询跳过私网、回环和链路本地地址；HTTP 404 为没有记录，其他请求失败导致任务失败。该模式的速率/并发/超时控制查询请求；重试轮数、阶段等待、端口优先级不参与被动查询。该开关仅控制端口阶段，后续指纹和漏洞扫描仍主动执行。
+- 被动查询使用 naabu v2.8.0 SDK，显式开启 `Passive` 和 `Stream`，不再使用 ManScan 自建 HTTP 查询循环。查询前继续排除私网、回环、链路本地及禁扫 IP；所有可查询 IP 在同一次 SDK 执行中共享查询限流器，不按禁扫端口拆批。端点禁扫规则用于过滤返回结果，不会触达目标端口；结果仍按所选端口范围和禁扫规则过滤、去重，并标记为被动历史候选。
+- 被动查询的 `rate` 传给 naabu 查询限流器；实际 HTTP 并发容量主要由 `rate` 决定，部分路径还受系统文件描述符上限约束，`concurrency` 不再独立限制查询并发。HTTP 客户端使用 SDK 默认 30 秒超时配置，对可恢复网络错误最多重试 5 次并指数退避，实际尝试次数受超时限制；`timeout_ms`、`retries`、`warm_up_seconds` 不覆盖这些 HTTP 策略，内部 HTTP 重试不会重新获取 naabu 外层限流令牌。前端若仍展示固定并发和超时值，不应将其解释为被动 HTTP 查询的实际限制。
+- 被动单 IP 的请求失败、非 200 状态或响应解码失败由 SDK 跳过，其他 IP 继续查询；404 表示无记录，当前 SDK 默认策略不会仅因 429 或 5xx 状态码进行退避重试。全部查询失败时也可能正常结束且无候选，完成状态不保证查询结果完整；恢复时已完成阶段仍复用缓存，需要重新扫描才能重新查询。SDK 初始化/执行错误、结果回调或持久化失败仍按任务失败处理。任务暂停/取消通过终止 SDK 工作进程及时停止在途请求，后续指纹和漏洞扫描仍主动执行。
 
 配置独立存放于 `manscan_scan_task_port_scan`（`task_id` 主键关联主任务，`enabled`、`config_json`），随主任务事务创建/删除。服务启动自动创建/迁移新表；可预先执行 `server/migrations/create_scan_task_port_scan.sql`。SDK 版本、权限、恢复和依赖说明见 [PORT_SCAN.md](PORT_SCAN.md)。
 

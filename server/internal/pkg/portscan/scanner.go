@@ -6,7 +6,6 @@ import (
 	"flag"
 	"fmt"
 	"net"
-	"net/http"
 	"net/netip"
 	"sort"
 	"strconv"
@@ -50,8 +49,7 @@ type Scanner interface {
 }
 
 type sdkScanner struct {
-	gate          chan struct{}
-	passiveClient *http.Client
+	gate chan struct{}
 }
 
 // NewScanner creates a shared adapter. Serialization isolates naabu's process-global raw state.
@@ -116,7 +114,19 @@ func (s *sdkScanner) Scan(ctx context.Context, input dto.PortScanConfig, targets
 		return report, fmt.Errorf("端口扫描结果处理器为空")
 	}
 	if c.Passive {
-		return s.passive(ctx, *c, ips, exclusions, emit)
+		// Do not submit private inventory to the external InternetDB service.
+		publicIPs := make([]string, 0, len(ips))
+		for _, ip := range ips {
+			addr, err := netip.ParseAddr(ip)
+			if err != nil || addr.IsPrivate() || addr.IsLoopback() || addr.IsLinkLocalUnicast() {
+				continue
+			}
+			publicIPs = append(publicIPs, ip)
+		}
+		ips = publicIPs
+		if len(ips) == 0 {
+			return report, ctx.Err()
+		}
 	}
 	if (c.ScanMode == "syn" || c.HostDiscovery) && (!privileges.IsPrivileged || scan.PkgRouter == nil) {
 		return report, fmt.Errorf("SYN/主机发现需要原始报文权限及可用路由，请检查部署环境或改用 TCP Connect")
@@ -136,9 +146,14 @@ func (s *sdkScanner) Scan(ctx context.Context, input dto.PortScanConfig, targets
 	case <-ctx.Done():
 		return report, ctx.Err()
 	}
-	groups, err := groupsFor(ctx, *c, ips, exclusions)
-	if err != nil {
-		return report, err
+	// Passive requests target InternetDB, not the candidate endpoints. Filter their
+	// results below and keep one runner so endpoint exclusions do not reset its limiter.
+	groups := []targetGroup{{hosts: ips}}
+	if !c.Passive {
+		groups, err = groupsFor(ctx, *c, ips, exclusions)
+		if err != nil {
+			return report, err
+		}
 	}
 	matcher := list.NewExclusionMatcher(exclusions)
 	selectedOptions := runner.Options{Ports: portsFor(*c)}
@@ -187,7 +202,7 @@ func (s *sdkScanner) Scan(ctx context.Context, input dto.PortScanConfig, targets
 				cancel()
 				return
 			}
-			if err := emit(Finding{IP: hr.IP, Port: p.Port, Protocol: proto}); err != nil {
+			if err := emit(Finding{IP: hr.IP, Port: p.Port, Protocol: proto, Passive: c.Passive}); err != nil {
 				callbackErr = err
 				cancel()
 				return
@@ -223,6 +238,10 @@ func (s *sdkScanner) Scan(ctx context.Context, input dto.PortScanConfig, targets
 			}
 		}
 		o.OnResult = accept
+		if c.Passive {
+			// Stream accepted candidates immediately; accept de-duplicates final OnResult callbacks.
+			o.OnReceive = accept
+		}
 		if err := runSDK(scanCtx, &o); err != nil {
 			if callbackErr != nil {
 				return report, callbackErr
@@ -370,6 +389,8 @@ func optionsFor(c dto.PortScanConfig, g targetGroup, exclusions []string) runner
 		}
 	}
 	return runner.Options{
+		// The SDK does not apply the CLI's automatic stream mode for passive queries.
+		Passive: c.Passive, Stream: c.Passive,
 		Host: g.hosts, Ports: portsFor(c), ExcludePorts: blocked, ExcludeIps: strings.Join(excludeIPs, ","), ScanType: typeValue,
 		Rate: *c.Rate, RateSet: true, Threads: *c.Concurrency, TxWorkers: *c.SYNWorkers,
 		Timeout: time.Duration(*c.TimeoutMS) * time.Millisecond, Retries: *c.Retries, WarmUpTime: *c.WarmUpSeconds,
