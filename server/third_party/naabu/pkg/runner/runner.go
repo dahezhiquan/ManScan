@@ -1401,8 +1401,9 @@ func (r *Runner) handleHostPort(ctx context.Context, host, payload string, p *po
 		}
 		if open && err == nil {
 			r.scanner.ScanResults.AddPort(host, p)
-			// ignore OnReceive when verification is enabled
-			if r.options.Verify {
+			// Explicit SDK receivers can observe candidates before verification,
+			// as on the raw SYN path. Default output still waits for verification.
+			if r.options.Verify && r.options.OnReceive == nil {
 				return
 			}
 			if r.scanner.OnReceive != nil {

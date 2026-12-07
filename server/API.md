@@ -1117,8 +1117,10 @@ curl "http://127.0.0.1:8686/api/v1/scans?page=1&page_size=10&keyword=demo&status
 - 端口发现阶段不直接写入 `manscan_asset_host` 或 `manscan_asset_host_port`，主动发现和 Shodan 历史候选均只生成后续扫描目标、运行日志及恢复缓存。主机和端口资产完全依靠后续现有探测、指纹及主扫描结果处理链路写入；仅发现端口不保证最终生成资产记录。
 - UDP 目标跳过 HTTP 存活探测、Wappalyzer 和普通 TCP 模板；使用带 udp 标签且不同时带 tcp 标签的 JavaScript 模板，保持显式发现端口，不自动改成模板默认端口。混合协议模板和不支持 UDP 的模板不对这些目标执行。后续结果取决于本次选中或自动映射的适用模板。UDP 指纹完成不对同地址端口执行跨协议资产失活清理。
 - 主任务 `target_count` 保持原输入展开去重数量，不把发现端点混入该数值；发现的 TCP / UDP 端点数量在端口完成事件中展示。
-- 端口扫描日志事件：`port_scan_started`、`port_scan_host_discovery_started`、`port_scan_host_discovery_completed`、`port_scan_result`、`port_scan_partial`、`port_scan_completed`、`port_scan_skipped`、`port_scan_cache_reused`、`port_scan_cache_invalidated`、`port_scan_passive`，沿用日志分页和 SSE。端口阶段不混入漏洞请求计数。
+- 端口扫描日志事件：`port_scan_started`、`port_scan_host_discovery_started`、`port_scan_host_discovery_completed`、`port_scan_result`、`port_scan_verified`、`port_scan_verification_failed`、`port_scan_partial`、`port_scan_completed`、`port_scan_skipped`、`port_scan_cache_reused`、`port_scan_cache_invalidated`、`port_scan_passive`，沿用日志分页和 SSE。端口探测请求计入任务累计请求数，整体预估的公开时机见任务详情进度说明。
 - 日志展示文案：开始时为 `端口扫描开始：x 个 IP，模式 connect，端口选择 custom`（数量、模式和端口选择按任务实际配置）；发现端口时为 `发现 192.0.2.1:22/tcp（主动）` 或 `发现 192.0.2.1:22/tcp（被动）`，括号标记主动探测或 Shodan 历史记录来源；阶段结束时为 `端口扫描阶段结束：共发现 x 个 TCP 端口，y 个 UDP 端口`，数量按 IP、端口和协议去重统计。
+- 主动 TCP Connect、SYN 和 UDP 在收到开放端口结果后立即输出 `port_scan_result`，被动查询在收到候选后立即输出；不等待当前分组或整个端口阶段结束，不受请求统计的 10 秒更新间隔限制。同一 IP、端口、协议的重复响应、重试及最终结果回放不重复输出发现日志。
+- 开启 `verify` 时，首次发现立即输出 `发现 192.0.2.1:22/tcp（主动，待复验）`，仅用于日志展示；复验通过后输出 `port_scan_verified`（`端口复验通过：192.0.2.1:22/tcp`），通过后才加入后续扫描目标与完成计数。阶段成功结束时仍未通过的候选输出 `port_scan_verification_failed`（`端口未通过复验：192.0.2.1:22/tcp，未加入后续扫描`）；取消或异常退出不把尚未完成复验的候选标记为失败。两个复验事件均为 info 级别，复用原日志字段，不新增接口或错误码。主指纹与漏洞扫描仍等待端口阶段完成后开始。
 - 启用主机发现时，SDK 子进程在实际开始发现时实时输出 `port_scan_host_discovery_started`：`主机发现开始：共 x 个 IP`；所有分组成功完成发现后、端口探测前输出 `port_scan_host_discovery_completed`：`主机发现完成：本次发现 x 个主机，无响应排除 y 个`。通过已有任务日志分页及 SSE 展示，事件字段结构不变；新增事件属于 info 级别，不新增接口或错误码。
 - 主机发现数量按实际参与发现的去重 IP 汇总，禁扫 IP、所选端口全部被禁扫的 IP、域名和 URL 不计入无响应数量。无响应排除数等于参与发现数减去有响应数；每组均只保留有响应 IP，整组无响应时也不再回退扫描。未启用、无可发现目标或复用完成缓存时不生成本次发现开始/完成事件；失败或取消不输出成功完成事件，不把未完成探测的 IP 算作无响应。
 - 暂停/取消会停止 SDK 工作进程；未完成阶段恢复后重新扫描并对端点去重，完成阶段复用包含 TCP / UDP 协议的 v2 任务级缓存。旧 v1 缓存会重新执行端口发现，并重置与旧目标序号关联的主扫描断点。达到发送预算的阶段记录可能不完整，不把未发现端口标为关闭。
@@ -1680,6 +1682,7 @@ curl "http://127.0.0.1:8686/api/v1/scans/1/logs?direction=before&offset=0&limit=
   - 使用 `SSE`（`text/event-stream`）返回
   - 首个事件为 `snapshot`
   - 后续事件为 `event`
+  - `port_scan_result` 在端口发现时立即推送，不等待端口阶段结束或 10 秒统计周期；开启 TCP 复验时先展示待复验发现，再通过 `port_scan_verified` / `port_scan_verification_failed` 展示复验结果，详见端口扫描执行语义
   - `progress` 与 `result` 类型事件会额外携带最新的 `task` 统计快照，便于前端实时刷新漏洞数、指纹数、目标数和插件数
   - `asset_domain_probe_finished` 类型事件会额外携带最新的 `task` 和 `progress` 快照，前端可在扫描前资产存活探测结束后立即刷新存活主机数和无响应主机数
   - `result` 类型事件中的 `event.tags` 为该命中结果的模板标签，包含 `tech`、`detect` 或 `favicon` 任一标签时计入 `tech_count`

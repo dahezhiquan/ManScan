@@ -23,10 +23,11 @@ import (
 
 // Finding distinguishes externally reported candidates from actively observed ports.
 type Finding struct {
-	IP       string `json:"ip"`
-	Port     int    `json:"port"`
-	Protocol string `json:"protocol"`
-	Passive  bool   `json:"passive"`
+	IP                  string `json:"ip"`
+	Port                int    `json:"port"`
+	Protocol            string `json:"protocol"`
+	Passive             bool   `json:"passive"`
+	PendingVerification bool   `json:"pending_verification,omitempty"`
 }
 
 // Report describes completion without treating a time-limited scan as exhaustive.
@@ -43,7 +44,8 @@ type DiscoveryProgress struct {
 	Excluded  int  `json:"excluded"`
 }
 
-// Scanner executes the optional stage, emitting accepted results synchronously.
+// Scanner emits discoveries synchronously. PendingVerification findings are
+// informational; only accepted findings may become downstream scan targets.
 type Scanner interface {
 	Scan(context.Context, dto.PortScanConfig, []string, []string, func(Finding) error, func(DiscoveryProgress) error) (Report, error)
 }
@@ -169,14 +171,20 @@ func (s *sdkScanner) Scan(ctx context.Context, input dto.PortScanConfig, targets
 	for _, ip := range ips {
 		allowed[ip] = true
 	}
-	seen := map[string]bool{}
+	type findingState struct{ pending, accepted bool }
+	seen := map[string]findingState{}
 	var mu sync.Mutex
 	var callbackErr error
 	scanCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	tracker := newRequestTracker(scanCtx, cancel)
 	defer finishTracking(tracker, &err)
-	accept := func(hr *result.HostResult) {
+	callbackError := func() error {
+		mu.Lock()
+		defer mu.Unlock()
+		return callbackErr
+	}
+	accept := func(hr *result.HostResult, pendingVerification bool) {
 		mu.Lock()
 		defer mu.Unlock()
 		if hr == nil || !allowed[hr.IP] || callbackErr != nil || scanCtx.Err() != nil {
@@ -195,16 +203,24 @@ func (s *sdkScanner) Scan(ctx context.Context, input dto.PortScanConfig, targets
 				continue
 			}
 			key := proto + "/" + endpoint
-			if seen[key] {
+			// Track discovery and acceptance independently so a live candidate
+			// cannot bypass verification or duplicate the final accepted result.
+			state := seen[key]
+			if state.accepted || (pendingVerification && state.pending) {
 				continue
 			}
-			seen[key] = true
+			if pendingVerification {
+				state.pending = true
+			} else {
+				state.accepted = true
+			}
+			seen[key] = state
 			if len(seen) > 1000000 {
 				callbackErr = fmt.Errorf("端口扫描结果超过单任务 1000000 条上限")
 				cancel()
 				return
 			}
-			if err := emit(Finding{IP: hr.IP, Port: p.Port, Protocol: proto, Passive: c.Passive}); err != nil {
+			if err := emit(Finding{IP: hr.IP, Port: p.Port, Protocol: proto, Passive: c.Passive, PendingVerification: pendingVerification}); err != nil {
 				callbackErr = err
 				cancel()
 				return
@@ -244,7 +260,7 @@ func (s *sdkScanner) Scan(ctx context.Context, input dto.PortScanConfig, targets
 			continue
 		}
 		if err := scanCtx.Err(); err != nil {
-			if callbackErr != nil {
+			if callbackErr := callbackError(); callbackErr != nil {
 				return report, callbackErr
 			}
 			return report, err
@@ -257,13 +273,10 @@ func (s *sdkScanner) Scan(ctx context.Context, input dto.PortScanConfig, targets
 				break
 			}
 		}
-		o.OnResult = accept
-		if c.Passive {
-			// Stream accepted candidates immediately; accept de-duplicates final OnResult callbacks.
-			o.OnReceive = accept
-		}
+		o.OnReceive = func(hr *result.HostResult) { accept(hr, c.Verify) }
+		o.OnResult = func(hr *result.HostResult) { accept(hr, false) }
 		if err := tracker.run(scanCtx, &o); err != nil {
-			if callbackErr != nil {
+			if callbackErr := callbackError(); callbackErr != nil {
 				return report, callbackErr
 			}
 			return report, err
@@ -273,7 +286,7 @@ func (s *sdkScanner) Scan(ctx context.Context, input dto.PortScanConfig, targets
 			report.Partial = true
 		}
 	}
-	if callbackErr != nil {
+	if callbackErr := callbackError(); callbackErr != nil {
 		return report, callbackErr
 	}
 	return report, ctx.Err()

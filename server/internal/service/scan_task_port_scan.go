@@ -141,6 +141,7 @@ func (s *scanTaskService) scanPortsBeforeTask(ctx context.Context, request dto.C
 		allowed[ip] = true
 	}
 	seen := map[string]bool{}
+	pendingVerification := map[string]string{}
 	discovered := []string{}
 	tcpCount, udpCount := 0, 0
 	var lastProgress portscan.RequestProgress
@@ -165,6 +166,16 @@ func (s *scanTaskService) scanPortsBeforeTask(ctx context.Context, request dto.C
 		if seen[key] {
 			return nil
 		}
+		if f.PendingVerification {
+			if _, exists := pendingVerification[key]; !exists {
+				if len(seen)+len(pendingVerification) >= 1000000 {
+					return fmt.Errorf("端口扫描结果超过单任务 1000000 条上限")
+				}
+				pendingVerification[key] = endpoint + "/" + f.Protocol
+				state.Append("info", "port_scan_result", fmt.Sprintf("发现 %s/%s（主动，待复验）", endpoint, f.Protocol))
+			}
+			return nil
+		}
 		seen[key] = true
 		if len(seen) > 1000000 {
 			return fmt.Errorf("端口扫描结果超过单任务 1000000 条上限")
@@ -180,7 +191,12 @@ func (s *scanTaskService) scanPortsBeforeTask(ctx context.Context, request dto.C
 		if f.Passive {
 			source = "被动"
 		}
-		state.Append("info", "port_scan_result", fmt.Sprintf("发现 %s/%s（%s）", endpoint, f.Protocol, source))
+		if _, pending := pendingVerification[key]; pending {
+			delete(pendingVerification, key)
+			state.Append("info", "port_scan_verified", fmt.Sprintf("端口复验通过：%s/%s", endpoint, f.Protocol))
+		} else {
+			state.Append("info", "port_scan_result", fmt.Sprintf("发现 %s/%s（%s）", endpoint, f.Protocol, source))
+		}
 		return nil
 	}, func(p portscan.DiscoveryProgress) error {
 		if p.Completed {
@@ -198,6 +214,9 @@ func (s *scanTaskService) scanPortsBeforeTask(ctx context.Context, request dto.C
 	}
 	if report.Partial {
 		state.Append("warn", "port_scan_partial", "端口扫描达到时间预算，结果可能不完整；未发现端口不视为关闭")
+	}
+	for _, endpoint := range pendingVerification {
+		state.Append("info", "port_scan_verification_failed", fmt.Sprintf("端口未通过复验：%s，未加入后续扫描", endpoint))
 	}
 	cached := portScanCheckpoint{Version: 2, Targets: discovered, Partial: report.Partial}
 	data, err := json.Marshal(cached)
