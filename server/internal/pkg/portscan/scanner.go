@@ -94,7 +94,7 @@ func IPs(targets []string, exclusions []string) []string {
 	return ips
 }
 
-func (s *sdkScanner) Scan(ctx context.Context, input dto.PortScanConfig, targets, exclusions []string, emit func(Finding) error, progress func(DiscoveryProgress) error) (Report, error) {
+func (s *sdkScanner) Scan(ctx context.Context, input dto.PortScanConfig, targets, exclusions []string, emit func(Finding) error, progress func(DiscoveryProgress) error) (report Report, err error) {
 	c, err := Normalize(&input)
 	if err != nil {
 		return Report{}, err
@@ -103,7 +103,7 @@ func (s *sdkScanner) Scan(ctx context.Context, input dto.PortScanConfig, targets
 		return Report{}, nil
 	}
 	ips := IPs(targets, exclusions)
-	report := Report{Targets: len(ips)}
+	report = Report{Targets: len(ips)}
 	if len(ips) == 0 {
 		return report, nil
 	}
@@ -174,6 +174,8 @@ func (s *sdkScanner) Scan(ctx context.Context, input dto.PortScanConfig, targets
 	var callbackErr error
 	scanCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
+	tracker := newRequestTracker(scanCtx, cancel)
+	defer finishTracking(tracker, &err)
 	accept := func(hr *result.HostResult) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -211,10 +213,28 @@ func (s *sdkScanner) Scan(ctx context.Context, input dto.PortScanConfig, targets
 	}
 	// Discover separately so TCP Connect/UDP and scans of <=2 ports retain discovery semantics.
 	if c.HostDiscovery {
-		if err := discoverHosts(scanCtx, *c, groups, exclusions, progress, runSDK); err != nil {
+		var options []runner.Options
+		for _, group := range groups {
+			options = append(options, discoveryOptions(*c, group, exclusions))
+		}
+		total, err := estimateGroups(options)
+		if err != nil {
+			return report, err
+		}
+		tracker.begin("host_discovery", total)
+		if err := discoverHosts(scanCtx, *c, groups, exclusions, progress, tracker.run); err != nil {
 			return report, err
 		}
 	}
+	var portOptions []runner.Options
+	for _, group := range groups {
+		portOptions = append(portOptions, optionsFor(*c, group, exclusions))
+	}
+	total, err := estimateGroups(portOptions)
+	if err != nil {
+		return report, err
+	}
+	tracker.begin("port_scan", total)
 	var deadline time.Time
 	if *c.MaxRuntimeSeconds > 0 {
 		deadline = time.Now().Add(time.Duration(*c.MaxRuntimeSeconds) * time.Second)
@@ -242,7 +262,7 @@ func (s *sdkScanner) Scan(ctx context.Context, input dto.PortScanConfig, targets
 			// Stream accepted candidates immediately; accept de-duplicates final OnResult callbacks.
 			o.OnReceive = accept
 		}
-		if err := runSDK(scanCtx, &o); err != nil {
+		if err := tracker.run(scanCtx, &o); err != nil {
 			if callbackErr != nil {
 				return report, callbackErr
 			}
@@ -284,13 +304,7 @@ func discoverHosts(ctx context.Context, c dto.PortScanConfig, groups []targetGro
 		if len(groups[i].hosts) == 0 {
 			continue
 		}
-		o := optionsFor(c, groups[i], exclusions)
-		o.ScanType = runner.SynScan
-		o.OnlyHostDiscovery = true
-		o.Verify = false
-		o.SmartScan = false
-		o.MaxRuntime = 0
-		configureDiscovery(&o, c, groups[i].blocked)
+		o := discoveryOptions(c, groups[i], exclusions)
 		if !hasDiscovery(o) {
 			return fmt.Errorf("禁扫规则排除了全部主机发现端口，请选择 ICMP 或其他发现方式")
 		}
@@ -524,4 +538,15 @@ func configureDiscovery(o *runner.Options, c dto.PortScanConfig, blocked []strin
 
 func hasDiscovery(o runner.Options) bool {
 	return o.IcmpEchoRequestProbe || o.IcmpTimestampRequestProbe || o.ArpPing || o.IPv6NeighborDiscoveryPing || len(o.TcpSynPingProbes) > 0 || len(o.TcpAckPingProbes) > 0
+}
+
+func discoveryOptions(c dto.PortScanConfig, group targetGroup, exclusions []string) runner.Options {
+	o := optionsFor(c, group, exclusions)
+	o.ScanType = runner.SynScan
+	o.OnlyHostDiscovery = true
+	o.Verify = false
+	o.SmartScan = false
+	o.MaxRuntime = 0
+	configureDiscovery(&o, c, group.blocked)
+	return o
 }

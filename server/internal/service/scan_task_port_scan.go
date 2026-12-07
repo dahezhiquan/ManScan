@@ -104,6 +104,7 @@ func (s *scanTaskService) scanPortsBeforeTask(ctx context.Context, request dto.C
 			return nil, fmt.Errorf("端口扫描恢复文件无效")
 		}
 		if cached.Version == 2 {
+			state.EndPortScan()
 			state.Append("info", "port_scan_cache_reused", "已复用本任务完成的端口扫描阶段")
 			return replacePortScanTargets(targets, cached.Targets, request.ExcludeTargets), nil
 		}
@@ -142,6 +143,16 @@ func (s *scanTaskService) scanPortsBeforeTask(ctx context.Context, request dto.C
 	seen := map[string]bool{}
 	discovered := []string{}
 	tcpCount, udpCount := 0, 0
+	var lastProgress portscan.RequestProgress
+	stageCtx = portscan.WithRequestProgress(stageCtx, func(p portscan.RequestProgress) error {
+		if p.Requests < lastProgress.Requests || p.TotalRequests < lastProgress.TotalRequests || p.CompletedRequests < lastProgress.CompletedRequests || p.StageTotal < 0 || p.StageCompleted < 0 || (p.Stage != "host_discovery" && p.Stage != "port_scan") {
+			return fmt.Errorf("端口扫描请求统计无效")
+		}
+		state.AddPortScanStats(p.TotalRequests-lastProgress.TotalRequests, p.Requests-lastProgress.Requests, p.CompletedRequests-lastProgress.CompletedRequests, p.Stage, p.StageTotal, p.StageCompleted, p.Finished)
+		lastProgress = p
+		state.Append("info", "port_scan_progress", "端口扫描请求统计更新")
+		return nil
+	})
 	report, err := s.portScanner.Scan(stageCtx, *request.PortScan, ips, request.ExcludeTargets, func(f portscan.Finding) error {
 		if !allowed[f.IP] || f.Port < 1 || f.Port > 65535 || (f.Protocol != "tcp" && f.Protocol != "udp") {
 			return fmt.Errorf("端口扫描结果超出任务范围")
@@ -199,6 +210,7 @@ func (s *scanTaskService) scanPortsBeforeTask(ctx context.Context, request dto.C
 	if err := os.Rename(path+".tmp", path); err != nil {
 		return nil, err
 	}
+	state.EndPortScan()
 	state.Append("info", "port_scan_completed", fmt.Sprintf("端口扫描阶段结束：共发现 %d 个 TCP 端口，%d 个 UDP 端口", tcpCount, udpCount))
 	return replacePortScanTargets(targets, discovered, request.ExcludeTargets), nil
 }

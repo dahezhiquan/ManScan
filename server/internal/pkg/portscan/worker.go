@@ -9,7 +9,10 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"strings"
+	"sync"
+	"time"
 
 	"ManScan/server/internal/model/dto"
 )
@@ -26,6 +29,7 @@ type workerEvent struct {
 	Finding   *Finding           `json:"finding,omitempty"`
 	Report    *Report            `json:"report,omitempty"`
 	Discovery *DiscoveryProgress `json:"discovery,omitempty"`
+	Progress  *RequestProgress   `json:"progress,omitempty"`
 	Error     string             `json:"error,omitempty"`
 }
 type workerScanner struct{ executable string }
@@ -45,6 +49,8 @@ func RunWorker(ctx context.Context, input io.Reader, output io.Writer) error {
 }
 
 func runWorker(ctx context.Context, input io.Reader, output io.Writer, scanner Scanner) error {
+	ctx, stop := signal.NotifyContext(ctx, os.Interrupt)
+	defer stop()
 	var req workerRequest
 	decoder := json.NewDecoder(io.LimitReader(input, 32<<20))
 	decoder.DisallowUnknownFields()
@@ -52,15 +58,24 @@ func runWorker(ctx context.Context, input io.Reader, output io.Writer, scanner S
 		return err
 	}
 	encoder := json.NewEncoder(output)
+	var outputMu sync.Mutex
+	encode := func(event workerEvent) error {
+		outputMu.Lock()
+		defer outputMu.Unlock()
+		return encoder.Encode(event)
+	}
+	ctx = WithRequestProgress(ctx, func(p RequestProgress) error {
+		return encode(workerEvent{Kind: "progress", Progress: &p})
+	})
 	report, err := scanner.Scan(ctx, req.Config, req.Targets, req.Exclusions, func(f Finding) error {
-		return encoder.Encode(workerEvent{Kind: "finding", Finding: &f})
+		return encode(workerEvent{Kind: "finding", Finding: &f})
 	}, func(p DiscoveryProgress) error {
-		return encoder.Encode(workerEvent{Kind: "discovery", Discovery: &p})
+		return encode(workerEvent{Kind: "discovery", Discovery: &p})
 	})
 	if err != nil {
-		return errors.Join(err, encoder.Encode(workerEvent{Kind: "error", Error: err.Error()}))
+		return errors.Join(err, encode(workerEvent{Kind: "error", Error: err.Error()}))
 	}
-	return encoder.Encode(workerEvent{Kind: "done", Report: &report})
+	return encode(workerEvent{Kind: "done", Report: &report})
 }
 
 func (s *workerScanner) Scan(ctx context.Context, c dto.PortScanConfig, targets, exclusions []string, emit func(Finding) error, progress func(DiscoveryProgress) error) (Report, error) {
@@ -74,6 +89,14 @@ func (s *workerScanner) Scan(ctx context.Context, c dto.PortScanConfig, targets,
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, s.executable, WorkerArgument)
+	// Let the SDK flush the final request counters before the cancellation fallback kills it.
+	cmd.Cancel = func() error {
+		if err := cmd.Process.Signal(os.Interrupt); err != nil {
+			return cmd.Process.Kill()
+		}
+		return nil
+	}
+	cmd.WaitDelay = 2 * time.Second
 	cmd.Stdin = strings.NewReader(string(data))
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
@@ -95,6 +118,12 @@ func (s *workerScanner) Scan(ctx context.Context, c dto.PortScanConfig, targets,
 			break
 		}
 		switch event.Kind {
+		case "progress":
+			if event.Progress == nil {
+				err = fmt.Errorf("端口扫描请求统计为空")
+			} else if handler := requestHandler(ctx); handler != nil {
+				err = handler(*event.Progress)
+			}
 		case "discovery":
 			if event.Discovery == nil {
 				err = fmt.Errorf("主机发现进度为空")
@@ -132,7 +161,7 @@ func (s *workerScanner) Scan(ctx context.Context, c dto.PortScanConfig, targets,
 	}
 	waitErr := cmd.Wait()
 	if err != nil {
-		return report, err
+		return report, errors.Join(err, ctx.Err())
 	}
 	if ctx.Err() != nil {
 		return report, ctx.Err()

@@ -37,11 +37,13 @@ type TaskProgressSnapshot struct {
 	Templates               int64     `json:"templates"`
 	TotalRequests           int64     `json:"total_requests,omitempty"`
 	PreClusterTotalRequests int64     `json:"pre_cluster_total_requests,omitempty"`
+	PortScanTotalRequests   *int64    `json:"port_scan_total_requests"`
 	Requests                int64     `json:"requests"`
 	Matched                 int64     `json:"matched"`
 	Errors                  int64     `json:"errors"`
 	Percent                 float64   `json:"percent,omitempty"`
 	ProgressStatus          string    `json:"progress_status"`
+	ProgressStage           string    `json:"progress_stage,omitempty"`
 	LastUpdatedAt           time.Time `json:"last_updated_at"`
 	LastMessage             string    `json:"last_message,omitempty"`
 	LastEventSeq            int64     `json:"last_event_seq"`
@@ -49,22 +51,23 @@ type TaskProgressSnapshot struct {
 	FinishedStatus          string    `json:"finished_status,omitempty"`
 }
 
-// MarshalJSON omits total and percent while the automatic fingerprint
-// mapping phase is still calculating, but preserves an explicit zero percent
-// once the total has become known.
+// MarshalJSON publishes a stage percent independently of the task estimate.
+// Explicit nulls clear stale stage values in clients that merge SSE snapshots.
 func (p TaskProgressSnapshot) MarshalJSON() ([]byte, error) {
 	type progressSnapshotJSON struct {
 		Hosts                   int64     `json:"hosts"`
 		AliveHosts              *int64    `json:"alive_hosts,omitempty"`
 		UnresponsiveHosts       *int64    `json:"unresponsive_hosts,omitempty"`
 		Templates               int64     `json:"templates"`
-		TotalRequests           *int64    `json:"total_requests,omitempty"`
-		PreClusterTotalRequests *int64    `json:"pre_cluster_total_requests,omitempty"`
+		TotalRequests           any       `json:"total_requests,omitempty"`
+		PreClusterTotalRequests any       `json:"pre_cluster_total_requests,omitempty"`
+		PortScanTotalRequests   *int64    `json:"port_scan_total_requests"`
 		Requests                int64     `json:"requests"`
 		Matched                 int64     `json:"matched"`
 		Errors                  int64     `json:"errors"`
-		Percent                 *float64  `json:"percent,omitempty"`
+		Percent                 any       `json:"percent,omitempty"`
 		ProgressStatus          string    `json:"progress_status"`
+		ProgressStage           string    `json:"progress_stage,omitempty"`
 		LastUpdatedAt           time.Time `json:"last_updated_at"`
 		LastMessage             string    `json:"last_message,omitempty"`
 		LastEventSeq            int64     `json:"last_event_seq"`
@@ -72,11 +75,16 @@ func (p TaskProgressSnapshot) MarshalJSON() ([]byte, error) {
 		FinishedStatus          string    `json:"finished_status,omitempty"`
 	}
 
-	known := p.Finished || p.ProgressStatus == "running" || p.ProgressStatus == "finished" ||
+	known := (p.Finished && p.FinishedStatus != "paused") || p.ProgressStatus == "running" || p.ProgressStatus == "finished" ||
 		(p.ProgressStatus == "" && p.TotalRequests > 0)
-	var totalRequests *int64
-	var preClusterTotalRequests *int64
-	var percent *float64
+	var totalRequests any
+	var preClusterTotalRequests any
+	var percent any
+	if !known && (p.ProgressStage == "host_discovery" || p.ProgressStage == "port_scan" || p.ProgressStage == "preflight") {
+		totalRequests = (*int64)(nil)
+		preClusterTotalRequests = (*int64)(nil)
+		percent = (*float64)(nil)
+	}
 	if known {
 		total := p.TotalRequests
 		value := p.Percent
@@ -88,6 +96,14 @@ func (p TaskProgressSnapshot) MarshalJSON() ([]byte, error) {
 		}
 	}
 
+	if p.ProgressStage == "port_scan" && (!p.Finished || p.FinishedStatus == "paused") {
+		value := p.Percent
+		percent = &value
+	}
+	var portScanTotalRequests *int64
+	if p.ProgressStage == "port_scan" {
+		portScanTotalRequests = p.PortScanTotalRequests
+	}
 	return json.Marshal(progressSnapshotJSON{
 		Hosts:                   p.Hosts,
 		AliveHosts:              p.AliveHosts,
@@ -95,11 +111,13 @@ func (p TaskProgressSnapshot) MarshalJSON() ([]byte, error) {
 		Templates:               p.Templates,
 		TotalRequests:           totalRequests,
 		PreClusterTotalRequests: preClusterTotalRequests,
+		PortScanTotalRequests:   portScanTotalRequests,
 		Requests:                p.Requests,
 		Matched:                 p.Matched,
 		Errors:                  p.Errors,
 		Percent:                 percent,
 		ProgressStatus:          p.ProgressStatus,
+		ProgressStage:           p.ProgressStage,
 		LastUpdatedAt:           p.LastUpdatedAt,
 		LastMessage:             p.LastMessage,
 		LastEventSeq:            p.LastEventSeq,
@@ -519,7 +537,7 @@ func (s *State) addRequestStats(totalDelta, requestDelta, completedDelta int64, 
 			snapshot.PreClusterTotalRequests += preClusterDelta
 		}
 		snapshot.Requests += requestDelta
-		if snapshot.TotalRequests > 0 {
+		if publishTotal && snapshot.TotalRequests > 0 {
 			snapshot.Percent = NormalizeProgressPercent(
 				progressPercentFromCounts(s.completedRequests, snapshot.TotalRequests, snapshot.Percent),
 				s.completedRequests,
@@ -529,6 +547,8 @@ func (s *State) addRequestStats(totalDelta, requestDelta, completedDelta int64, 
 		} else {
 			snapshot.ProgressStatus = "calculating"
 		}
+		snapshot.ProgressStage = "preflight"
+		snapshot.PortScanTotalRequests = nil
 		snapshot.LastMessage = message
 		snapshot.LastUpdatedAt = time.Now()
 		snapshot.FinishedStatus = "running"
@@ -718,8 +738,8 @@ func (s *State) SnapshotResultSummary() ResultSummary {
 	summary := s.resultSummary
 	summary.TargetCount = s.TargetCount
 	summary.PluginCount = int(s.progress.Templates)
-	summary.TotalRequests = s.progress.TotalRequests
-	summary.PreClusterTotalRequests = s.progress.PreClusterTotalRequests
+	summary.TotalRequests = max(s.progress.TotalRequests, s.externalRequestTotal)
+	summary.PreClusterTotalRequests = max(s.progress.PreClusterTotalRequests, s.externalPreClusterRequestTotal)
 	if summary.PreClusterTotalRequests < summary.TotalRequests {
 		summary.PreClusterTotalRequests = summary.TotalRequests
 	}
@@ -789,9 +809,13 @@ func (s *State) MarkFinished(status string, finishedAt time.Time, message string
 	logErrors := s.SyncScannerErrors()
 
 	s.mu.Lock()
+	s.progress.TotalRequests = max(s.progress.TotalRequests, s.externalRequestTotal)
+	s.progress.PreClusterTotalRequests = max(s.progress.PreClusterTotalRequests, s.externalPreClusterRequestTotal)
 	s.progress.Finished = true
 	s.progress.FinishedStatus = status
-	s.progress.ProgressStatus = "finished"
+	if status != "paused" || s.progress.ProgressStatus != "calculating" {
+		s.progress.ProgressStatus = "finished"
+	}
 	s.progress.LastUpdatedAt = finishedAt
 	s.progress.LastMessage = message
 	s.progress.Errors = logErrors
@@ -1514,6 +1538,8 @@ func HandleStatsJSONLine(line string, state *State) bool {
 	statusChanged := false
 
 	state.UpdateProgress(func(snapshot *TaskProgressSnapshot) {
+		snapshot.ProgressStage = "main_scan"
+		snapshot.PortScanTotalRequests = nil
 		previousStatus := snapshot.ProgressStatus
 		logicalDelta := requests - state.lastLogicalRequests
 		if logicalDelta < 0 {

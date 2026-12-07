@@ -502,7 +502,7 @@ func (h *scanTaskHandler) Stream(c *gin.Context) {
 				"event":      event,
 				"nextOffset": currentOffset,
 			}
-			if (event.Type == "progress" || event.Type == "asset_domain_probe_finished") && progressSnapshot != nil {
+			if (event.Type == "progress" || event.Type == "asset_domain_probe_finished" || event.Type == "port_scan_progress" || event.Type == "port_scan_completed" || event.Type == "port_scan_cache_reused") && progressSnapshot != nil {
 				progress = progressSnapshot()
 				payload["progress"] = progress
 			}

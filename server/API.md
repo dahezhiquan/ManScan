@@ -1535,17 +1535,30 @@ curl -X POST "http://127.0.0.1:8686/api/v1/scans/1/resume"
 - 说明：
   - `progress.templates` 和 `task.plugin_count` 表示本次扫描实际可执行的唯一漏洞模版数量；对于扫描前预探测确认 `http_alive=false` 的目标，HTTP、Headless 以及包含 HTTP/Headless 请求的模版不会计入。多目标扫描按“至少有一个目标可执行”计数，不按目标重复累加。
   - `progress.requests` 表示扫描进程实际发出的请求数，会排除项目缓存、模板聚类等没有真实出网的请求。
-  - `progress.total_requests` 表示本次任务按模板和目标、过滤结果以及模板聚类后的逻辑请求总数，同时包含扫描前 Wappalyzer 直连探测以及主动指纹模板阶段产生的逻辑请求；前置探测中的每次实际请求尝试都会计入最终总量，但在 scanner 给出确定可执行总量前不会单独提前返回。
+  - `progress.total_requests` 表示本次任务按模板和目标、过滤结果以及模板聚类后的逻辑请求总数，同时包含 naabu 主机存活探测、端口探测、扫描前 Wappalyzer 直连探测以及主动指纹模板阶段产生的逻辑请求；前置探测中的每次实际请求尝试都会计入最终总量，但在 scanner 给出确定可执行总量前不会单独提前返回。
   - `progress.pre_cluster_total_requests` 表示同一执行范围在模板聚类前的预估逻辑请求总数，仅用于请求节省量统计，不参与 `progress.percent` 计算。
-  - `progress.percent` 表示逻辑扫描完成度，不直接用 `requests / total_requests` 计算，因此缓存或聚类节省大量请求时，进度仍会按扫描执行进度平滑推进。
+  - `progress.percent` 的范围由 `progress.progress_stage` 决定：`port_scan` 时为端口阶段自身的预计完成度，`main_scan` 时为整项任务的逻辑完成度；不能直接用 `requests / total_requests` 计算。切换阶段时百分比可以重新计算，不保证跨阶段单调递增。
+  - 新增可选字符串 `progress.progress_stage`：`host_discovery`（主机发现）、`port_scan`（端口识别）、`preflight`（扫描前资产/指纹处理）、`main_scan`（主扫描）；历史记录可能没有此字段。请求方法、路径、参数和错误码不变，适用于任务详情、日志查询与 SSE 中的 `progress`。
+  - naabu 的实际请求数按实际发起的**逻辑探测尝试**统计：每次 ICMP/ARP/NDP 探测、每个 TCP SYN/ACK 探测、TCP Connect、UDP 数据探测各计一次；包含无响应、连接失败、扫描重试及 TCP 复验。SYN 批发送在首次实际尝试发送时按探测数计数，不按批次数计数，尚未提交发送的队列不计数；不统计操作系统 TCP 重传、握手 ACK 或底层发送重试为额外逻辑请求。被禁扫或因已确认开放而跳过的探测不增加实际请求数。被动查询按 HTTP 尝试（含重试）计数。
+  - 端口阶段先累加请求数和逻辑总量，整体 `total_requests` / `pre_cluster_total_requests` 在主扫描确认总量前不返回数值；主机发现期间不显示百分比，端口识别期间提供阶段百分比（结束前最多 99%，该阶段正常退出后为 100%）。预估基于存活 IP、禁扫过滤后的端口和重试次数，复验量随发现结果补充；跳过的已开放端口只推进逻辑完成量。达到时间预算或暂停的未执行部分不计入最终累加量，阶段结束不表示已覆盖所有原计划端口。
+  - `host_discovery`、`port_scan`、`preflight` 中尚未知的总量显式返回 `null`；`host_discovery` / `preflight` 的 `percent` 也返回 `null`，用于清空前端合并 SSE 对象时保留的旧数值。主扫描自动映射期间未知字段仍可省略；客户端应将缺失和 `null` 都显示为 `--`。端口阶段百分比不要求整体预估总数已知。
+  - `progress.port_scan_total_requests`（整数或 `null`）是独立的端口阶段预估请求总数，在 `progress_stage=port_scan` 时立即返回，不必等待整体总量确定，已确定的 `0` 也明确返回。主动扫描按每个禁扫分组的“参与端口扫描的 IP 数 × 过滤后的端口数 × 配置重试轮次”求和；启用主机发现时仅使用发现后存活 IP。被动查询初始按查询 IP 数估算；运行中实际新增的 TCP 复验和额外查询尝试会补充阶段预估。该字段不包含前面的主机发现请求，也不替代整体 `total_requests`，时间预算可能使实际执行量低于配置预估。
+  - 离开端口阶段时，`port_scan_total_requests` 显式返回 `null`，避免 SSE 合并保留旧值；端口阶段暂停或运行态恢复时保留该阶段预估，旧记录没有统计值时为 `null`。前端可在 `progress_stage=port_scan` 时用独立的“端口阶段预估请求数”展示此字段，进入后续阶段后隐藏该项；整体预估项继续读取 `total_requests`。请求路径、方法、参数和错误码均不变。
+  - “端口扫描请求统计更新”常规日志及 `port_scan_progress` 推送间隔为 10 秒，只在统计发生变化时输出；阶段边界、结束或异常退出前的最后一批计数立即推送。分组完成不会绕过常规输出间隔。内部仍逐次累计探测，不影响计数精度。任务运行态保存累计值，复用已完成的端口缓存不再次累加；暂停后重新执行的探测作为新请求计入，已完成阶段不会重算。历史任务不会补算旧的 naabu 请求。
   - `task.alive_hosts` 和 `task.unresponsive_hosts` 按实际参与扫描前 HTTP/HTTPS 探测的原始输入目标去重计数，不按探测端口数计数。一个目标任一 HTTP/HTTPS 端点探测成功即计入 `alive_hosts`；全部端点探测失败才计入 `unresponsive_hosts`，两者互斥。探测成功指获得有效 HTTP 响应，不要求状态码为 2xx；“无响应”不代表其他协议服务不可用。
   - 例如 10 个域名中，5 个 HTTPS 成功、1 个 HTTPS 失败但 HTTP 成功、4 个 HTTP/HTTPS 均失败，返回 `alive_hosts: 6`、`unresponsive_hosts: 4`。两者之和为实际已探测的唯一目标数；禁扫排除或未执行 HTTP/HTTPS 探测的目标不计入。显式不同端口或 URL 的输入仍按独立目标处理。
   - 存活统计在探测完成后立即通过任务详情、日志接口和 SSE 推送，已探测到的 `0` 也会明确返回；复用前置探测缓存时采用相同口径。已完成历史任务保存的旧统计不会自动重算。
   - `progress.alive_hosts` 和 `progress.unresponsive_hosts` 是同一组存活探测统计的进度快照字段；探测尚未完成时字段不返回。
-  - 自动模版映射的指纹识别阶段中，`progress_status` 为 `calculating`，此时 `total_requests` 和 `percent` 不返回，`last_message` 仍为“扫描进度更新”；全部目标完成指纹识别并得到映射模版后，`progress_status` 变为 `running`，再开始返回稳定的预估总请求数和完成度。单个目标完成映射后，其漏洞模版可以先行执行。
-  - 非自动模版映射任务的扫描前存活探测和主动指纹识别阶段会先累计实际请求数，但不提前公开阶段性 `total_requests`；主漏洞 scanner 发布选中漏洞模版的确定总量后，再一次性返回“存活探测 + 主动指纹识别 + 选中漏洞模版”的总请求数。
+  - 自动模版映射的指纹识别阶段中，`progress_status` 为 `calculating`，此时 `total_requests` 和 `percent` 不返回数值，`last_message` 仍为“扫描进度更新”；全部目标完成指纹识别并得到映射模版后，`progress_status` 变为 `running`，再开始返回稳定的预估总请求数和完成度。单个目标完成映射后，其漏洞模版可以先行执行。
+  - 非自动模版映射任务的扫描前存活探测和主动指纹识别阶段会先累计实际请求数，但不提前公开阶段性 `total_requests`；主漏洞 scanner 发布选中漏洞模版的确定总量后，再一次性返回“naabu 主机发现与端口探测 + 存活探测 + 主动指纹识别 + 选中漏洞模版”的总请求数。
   - `preflight_fingerprint=false` 时不产生前置主动指纹阶段的请求数；存活探测、Wappalyzer 被动识别和主扫描请求统计仍按实际执行阶段累计，自动模版映射统计逻辑不变。
   - `progress.matched` 表示服务端保留的去重后结果数量。
+
+端口阶段进度示例（通过现有任务详情/日志接口或 SSE 获取，无新增请求参数）：
+
+```json
+{"progress":{"requests":120,"total_requests":null,"pre_cluster_total_requests":null,"port_scan_total_requests":300,"percent":40,"progress_status":"calculating","progress_stage":"port_scan","finished":false}}
+```
 
 - 错误码说明：
   - `40001`：任务 ID 非法

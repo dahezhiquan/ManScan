@@ -518,3 +518,6 @@ require (
 replace github.com/zmap/zcrypto => github.com/zmap/zcrypto v0.0.0-20240803002437-3a861682ac77
 
 replace github.com/projectdiscovery/fastdialer => github.com/projectdiscovery/fastdialer v0.5.21
+
+// Task-scoped naabu probe accounting; see server/third_party/naabu/MANSCAN.md.
+replace github.com/projectdiscovery/naabu/v2 => ./server/third_party/naabu
