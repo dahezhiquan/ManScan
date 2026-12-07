@@ -827,7 +827,9 @@ func (s *scanTaskService) runTask(taskID int64, plan *normalizedTaskRequest, run
 	}
 
 	if err := s.executeTaskPlan(plan, runtime); err != nil {
-		if errors.Is(err, context.Canceled) {
+		// Only an explicit task cancellation may suppress failure reporting.
+		// A child operation can return context.Canceled during its own cleanup.
+		if runtime.IsCancelRequested() {
 			s.finishCancelledTask(taskID, runtime, &startedAt)
 			return
 		}

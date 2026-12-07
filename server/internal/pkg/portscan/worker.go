@@ -78,7 +78,7 @@ func runWorker(ctx context.Context, input io.Reader, output io.Writer, scanner S
 	return encode(workerEvent{Kind: "done", Report: &report})
 }
 
-func (s *workerScanner) Scan(ctx context.Context, c dto.PortScanConfig, targets, exclusions []string, emit func(Finding) error, progress func(DiscoveryProgress) error) (Report, error) {
+func (s *workerScanner) Scan(parentCtx context.Context, c dto.PortScanConfig, targets, exclusions []string, emit func(Finding) error, progress func(DiscoveryProgress) error) (Report, error) {
 	data, err := json.Marshal(workerRequest{c, targets, exclusions})
 	if err != nil {
 		return Report{}, err
@@ -86,7 +86,7 @@ func (s *workerScanner) Scan(ctx context.Context, c dto.PortScanConfig, targets,
 	if len(data) > 32<<20 {
 		return Report{}, fmt.Errorf("端口扫描工作请求过大")
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	ctx, cancel := context.WithCancel(parentCtx)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, s.executable, WorkerArgument)
 	// Let the SDK flush the final request counters before the cancellation fallback kills it.
@@ -105,7 +105,7 @@ func (s *workerScanner) Scan(ctx context.Context, c dto.PortScanConfig, targets,
 	// SDK logs are not the wire protocol. Errors are returned explicitly as JSON events.
 	cmd.Stderr = io.Discard
 	if err := cmd.Start(); err != nil {
-		return Report{}, err
+		return Report{}, errors.Join(err, parentCtx.Err())
 	}
 	lines := bufio.NewScanner(stdout)
 	lines.Buffer(make([]byte, 4096), 1<<20)
@@ -160,14 +160,20 @@ func (s *workerScanner) Scan(ctx context.Context, c dto.PortScanConfig, targets,
 		cancel()
 	}
 	waitErr := cmd.Wait()
+	// Cleanup cancels the worker context after protocol/SDK/callback errors.
+	// Only caller cancellation may classify the task as cancelled; otherwise
+	// preserve the original failure instead of adding our own context.Canceled.
 	if err != nil {
-		return report, errors.Join(err, ctx.Err())
+		return report, errors.Join(err, parentCtx.Err())
 	}
-	if ctx.Err() != nil {
-		return report, ctx.Err()
+	if parentCtx.Err() != nil {
+		return report, parentCtx.Err()
 	}
-	if readErr != nil || waitErr != nil {
-		return report, errors.Join(readErr, waitErr)
+	if readErr != nil {
+		return report, readErr
+	}
+	if waitErr != nil {
+		return report, waitErr
 	}
 	if !done {
 		return report, fmt.Errorf("端口扫描工作进程未报告完成")

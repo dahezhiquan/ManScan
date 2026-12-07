@@ -2332,7 +2332,7 @@ func TestRunTaskRecordsFailureReason(t *testing.T) {
 		t.Run(test.name, func(t *testing.T) {
 			t.Parallel()
 			rootDir := t.TempDir()
-			if err := os.WriteFile(filepath.Join(rootDir, "manscan"), []byte(test.script), 0o755); err != nil {
+			if err := os.WriteFile(filepath.Join(rootDir, "nuclei"), []byte(test.script), 0o755); err != nil {
 				t.Fatal(err)
 			}
 			runtimeDir := filepath.Join(rootDir, "data", "runtime")

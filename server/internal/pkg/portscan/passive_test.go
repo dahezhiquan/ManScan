@@ -188,7 +188,7 @@ func TestPortScanPassiveWorkerCallbackFailure(t *testing.T) {
 		calls++
 		return failure
 	}, nil)
-	if !errors.Is(err, failure) || calls != 1 {
+	if !errors.Is(err, failure) || errors.Is(err, context.Canceled) || calls != 1 {
 		t.Fatalf("callback calls=%d error=%v", calls, err)
 	}
 }
