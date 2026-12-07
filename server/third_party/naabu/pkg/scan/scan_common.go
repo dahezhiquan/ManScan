@@ -40,7 +40,7 @@ var (
 	// file referencing platform-constrained symbols. They are nil on platforms
 	// without raw-socket support, where Acquire falls back to a plain handler.
 	buildHandlerFn   func() (*ListenHandler, error)
-	ensureRawInfraFn func() bool
+	ensureRawInfraFn func() error
 	captureDropsFn   func() uint64
 )
 
@@ -99,8 +99,10 @@ func Acquire(options *Options) (*ListenHandler, error) {
 	// scan actually runs, there is no fixed concurrency cap, and Release can
 	// fully tear the handler down afterwards.
 	if PkgRouter != nil && privileges.IsPrivileged && options.ScanType == TypeSyn && buildHandlerFn != nil {
-		if ensureRawInfraFn != nil && !ensureRawInfraFn() {
-			return nil, errors.New("could not initialize raw scan infrastructure")
+		if ensureRawInfraFn != nil {
+			if err := ensureRawInfraFn(); err != nil {
+				return nil, err
+			}
 		}
 		h, err := buildHandlerFn()
 		if err != nil {
@@ -112,6 +114,9 @@ func Acquire(options *Options) (*ListenHandler, error) {
 		ListenHandlers = append(ListenHandlers, h)
 		listenHandlersMu.Unlock()
 		return h, nil
+	}
+	if options.RequireRaw {
+		return nil, errors.New("raw host discovery requires a supported raw-socket build, raw-socket privileges and an available route")
 	}
 
 	h := NewListenHandler()

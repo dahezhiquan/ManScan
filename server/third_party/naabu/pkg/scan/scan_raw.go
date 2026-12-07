@@ -78,7 +78,7 @@ var (
 // SYN scan needs it. Handlers are still created on demand per scan; the capture
 // filter is port-independent (flag based) so newly acquired handlers require no
 // filter changes and any number of scans can run in parallel.
-func ensureRawInfra() bool {
+func ensureRawInfra() error {
 	rawInfraMu.Lock()
 	defer rawInfraMu.Unlock()
 
@@ -86,10 +86,10 @@ func ensureRawInfra() bool {
 	// momentarily bad interface) does not permanently disable raw scanning for
 	// the rest of a long-lived process; a later scan can retry from scratch.
 	if rawInfraOK {
-		return true
+		return nil
 	}
 	if PkgRouter == nil || !privileges.IsPrivileged {
-		return false
+		return errors.New("raw scan requires raw-socket privileges and an available route")
 	}
 
 	transportPacketSend = make(chan *PkgSend, packetSendSize)
@@ -126,7 +126,7 @@ func ensureRawInfra() bool {
 		icmpPacketSend = nil
 		ethernetPacketSend = nil
 		handlers = nil
-		return false
+		return fmt.Errorf("could not initialize packet capture: %w", err)
 	}
 	if len(handlers.TransportActive)+len(handlers.LoopbackHandlers) == 0 {
 		gologger.Error().Msgf("could not open any pcap capture interface (is Npcap/libpcap installed?)")
@@ -142,7 +142,7 @@ func ensureRawInfra() bool {
 		icmpPacketSend = nil
 		ethernetPacketSend = nil
 		handlers = nil
-		return false
+		return errors.New("could not open any pcap capture interface (check capture permissions and Npcap/libpcap)")
 	}
 	go TransportReadWorker()
 	go TransportWriteWorker()
@@ -162,7 +162,7 @@ func ensureRawInfra() bool {
 	}
 	go EthernetWriteWorker(ethernetPacketSend)
 	rawInfraOK = true
-	return true
+	return nil
 }
 
 func buildListenHandler() (*ListenHandler, error) {
@@ -1257,6 +1257,7 @@ func SetupHandlers() error {
 	if err != nil {
 		return err
 	}
+	var setupErrors []error
 	for _, itf := range itfs {
 		isInterfaceDown := itf.Flags&net.FlagUp == 0
 		if isInterfaceDown {
@@ -1264,7 +1265,11 @@ func SetupHandlers() error {
 		}
 		if err := SetupHandler(itf.Name); err != nil {
 			gologger.Warning().Msgf("Error on interface %s: %s", itf.Name, err)
+			setupErrors = append(setupErrors, fmt.Errorf("interface %s: %w", itf.Name, err))
 		}
+	}
+	if len(handlers.TransportActive)+len(handlers.LoopbackHandlers) == 0 {
+		return errors.Join(append([]error{errors.New("no usable packet capture interface")}, setupErrors...)...)
 	}
 
 	return nil

@@ -224,6 +224,9 @@ func NewScanner(options *Options) (*Scanner, error) {
 			scanner.ListenHandler = handler
 			break
 		}
+		if options.RequireRaw {
+			return nil, errors.Join(acquireErr, iprang.Hosts.Close())
+		}
 		if options.ScanType == TypeSyn {
 			gologger.Info().Msgf("syn scan is not possible (%s), falling back to connect scan", acquireErr)
 			options.ScanType = TypeConnect

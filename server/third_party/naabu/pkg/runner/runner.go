@@ -234,6 +234,7 @@ func NewRunner(options *Options) (*Runner, error) {
 	runner.unique = uniqueCache
 
 	scanOpts := &scan.Options{
+		RequireRaw:           options.OnlyHostDiscovery || options.WithHostDiscovery,
 		Timeout:              options.GetTimeout(),
 		Retries:              options.Retries,
 		Rate:                 options.Rate,
@@ -504,6 +505,11 @@ func (r *Runner) onReceive(hostResult *result.HostResult) {
 
 // RunEnumeration runs the ports enumeration flow on the targets specified
 func (r *Runner) RunEnumeration(pctx context.Context) error {
+	// SDK callers bypass CLI validation. Never let discovery-only work fall
+	// through to the port scan when a transport becomes unavailable.
+	if (r.options.OnlyHostDiscovery || r.options.WithHostDiscovery) && (!r.options.shouldDiscoverHosts() || !r.options.shouldUseRawPackets()) {
+		return errors.New("host discovery requires raw scanning; refusing to fall back to a port scan")
+	}
 	defer r.scanner.ListenHandler.ProbeObserver.Wait()
 	ctx, cancel := context.WithCancel(pctx)
 	defer cancel()

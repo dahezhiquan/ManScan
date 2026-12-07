@@ -14,6 +14,8 @@ const (
 
 // Options of the scan
 type Options struct {
+	// RequireRaw rejects unavailable raw transports instead of falling back to Connect.
+	RequireRaw           bool
 	Timeout              time.Duration
 	Retries              int
 	Rate                 int

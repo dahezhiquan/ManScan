@@ -366,6 +366,9 @@ func runSDK(ctx context.Context, options *runner.Options) (err error) {
 	}
 	r, err := runner.NewRunner(options)
 	if err != nil {
+		if options.OnlyHostDiscovery {
+			return fmt.Errorf("主机发现初始化失败，请检查原始报文权限、路由和抓包环境: %w", err)
+		}
 		return err
 	}
 	defer func() { err = errors.Join(err, r.Close()) }()
