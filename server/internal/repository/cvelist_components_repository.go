@@ -22,6 +22,10 @@ type CVEListComponentsRepository interface {
 	CreateComponents(context.Context, []entity.VulnerabilityIntelligenceComponent) error
 	DeleteComponents(context.Context, string, []int64) (int64, error)
 	MarkRejected(context.Context, string) error
+	ListRecordStates(context.Context, []string, bool) ([]entity.VulnerabilityIntelligenceRecord, error)
+	ListComponentKeys(context.Context, []string) ([]entity.VulnerabilityIntelligenceComponent, error)
+	DeleteComponentIDs(context.Context, []int64) (int64, error)
+	MarkRejectedIDs(context.Context, []string) error
 }
 
 type cveListComponentsRepository struct{ db *gorm.DB }
@@ -107,7 +111,59 @@ func (r *cveListComponentsRepository) CreateComponents(ctx context.Context, item
 	if len(items) == 0 {
 		return nil
 	}
-	return r.db.WithContext(ctx).CreateInBatches(items, 100).Error
+	result := r.db.WithContext(ctx).CreateInBatches(items, 100)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected != int64(len(items)) {
+		return fmt.Errorf("组件写入数量不一致：预期 %d，实际 %d", len(items), result.RowsAffected)
+	}
+	return nil
+}
+
+// ListRecordStates 批量读取判定资格所需字段；事务写入前按固定顺序加锁。
+func (r *cveListComponentsRepository) ListRecordStates(ctx context.Context, ids []string, lock bool) ([]entity.VulnerabilityIntelligenceRecord, error) {
+	var records []entity.VulnerabilityIntelligenceRecord
+	if len(ids) == 0 {
+		return records, nil
+	}
+	query := r.db.WithContext(ctx).Select("id", "vulnerability_id", "vuln_status").Where("vulnerability_id IN ?", ids).Order("id ASC")
+	if lock {
+		query = query.Clauses(clause.Locking{Strength: "UPDATE"})
+	}
+	err := query.Find(&records).Error
+	return records, err
+}
+
+// ListComponentKeys 仅加载同步比较需要的键，避免读取已有 JSON 大字段。
+func (r *cveListComponentsRepository) ListComponentKeys(ctx context.Context, ids []string) ([]entity.VulnerabilityIntelligenceComponent, error) {
+	var items []entity.VulnerabilityIntelligenceComponent
+	if len(ids) == 0 {
+		return items, nil
+	}
+	err := r.db.WithContext(ctx).Select("id", "vulnerability_id", "component_key").Where("vulnerability_id IN ? AND source = ?", ids, "cvelist").Find(&items).Error
+	return items, err
+}
+
+// DeleteComponentIDs 仅删除本事务比较得到的 cvelist 组件，不影响其他来源。
+func (r *cveListComponentsRepository) DeleteComponentIDs(ctx context.Context, ids []int64) (int64, error) {
+	var deleted int64
+	for start := 0; start < len(ids); start += 500 {
+		result := r.db.WithContext(ctx).Where("source = ? AND id IN ?", "cvelist", ids[start:min(start+500, len(ids))]).Delete(&entity.VulnerabilityIntelligenceComponent{})
+		if result.Error != nil {
+			return deleted, result.Error
+		}
+		deleted += result.RowsAffected
+	}
+	return deleted, nil
+}
+
+// MarkRejectedIDs 批量标记 CNA 声明已撤销的 CVE。
+func (r *cveListComponentsRepository) MarkRejectedIDs(ctx context.Context, ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return r.db.WithContext(ctx).Model(&entity.VulnerabilityIntelligenceRecord{}).Where("vulnerability_id IN ?", ids).Update("vuln_status", "rejected").Error
 }
 
 func (r *cveListComponentsRepository) DeleteComponents(ctx context.Context, id string, ids []int64) (int64, error) {

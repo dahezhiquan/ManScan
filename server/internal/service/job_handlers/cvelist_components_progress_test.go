@@ -52,7 +52,7 @@ func TestCVEListOverallProgress(t *testing.T) {
 			if err := os.MkdirAll(dir, 0o750); err != nil {
 				t.Fatal(err)
 			}
-			state := &cvelistCheckpoint{Version: 2, Archive: testCvelistAsset(), After: tc.after, Failures: map[string]string{}}
+			state := &cvelistCheckpoint{Version: cvelistCheckpointVersion, Archive: testCvelistAsset(), After: tc.after, Failures: map[string]string{}}
 			if tc.retries {
 				for _, id := range []string{testCvelistID, "CVE-2099-10003", "CVE-2099-10004", "CVE-2099-99999", "invalid"} {
 					state.Failures[id] = "previous failure"

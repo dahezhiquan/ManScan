@@ -307,35 +307,39 @@ func TestCVEListArchiveRejectsBadDownloadAndRedirect(t *testing.T) {
 }
 
 func TestCVEListZIPCheckpointUpgrade(t *testing.T) {
-	db := newCvelistTestDB(t)
-	repo := repository.NewCVEListComponentsRepository(db)
-	root := t.TempDir()
-	record := entity.VulnerabilityIntelligenceRecord{Source: "vulnx", VulnerabilityID: testCvelistID}
-	if err := db.Create(&record).Error; err != nil {
-		t.Fatal(err)
-	}
-	dir := filepath.Join(root, "data/tmp/cvelist_components")
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		t.Fatal(err)
-	}
-	checkpoint := filepath.Join(dir, "job-1.checkpoint.json")
-	if err := writeCvelistJSON(checkpoint, &cvelistCheckpoint{Version: 1, After: testCvelistID, Failures: map[string]string{}}); err != nil {
-		t.Fatal(err)
-	}
-	h := NewCVEListComponentsHandler(root, repo, nil, nil).(*cvelistComponentsHandler)
-	calls := 0
-	h.sourceFn = func(ctx context.Context, name string, previous *cvelistArchiveAsset, rps int, p service.ProgressReporter, _ cvelistGitHubAccess) (cvelistComponentSource, *cvelistArchiveAsset, error) {
-		return cvelistTestSource{fn: func(context.Context, string) (*cvelistSnapshot, error) { calls++; return &cvelistSnapshot{}, nil }}, testCvelistAsset(), nil
-	}
-	if err := h.Execute(context.Background(), entity.ScheduledJob{ID: 1, ConfigJSON: `{}`}, entity.ScheduledJobRun{ID: 1}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if calls != 1 {
-		t.Fatal("old cursor skipped CVE")
-	}
-	state, err := readCvelistCheckpoint(checkpoint)
-	if err != nil || state.Version != 2 || state.Archive == nil || !state.Complete {
-		t.Fatalf("state=%+v err=%v", state, err)
+	for _, version := range []int{1, 2} {
+		t.Run(fmt.Sprint(version), func(t *testing.T) {
+			db := newCvelistTestDB(t)
+			repo := repository.NewCVEListComponentsRepository(db)
+			root := t.TempDir()
+			record := entity.VulnerabilityIntelligenceRecord{Source: "vulnx", VulnerabilityID: testCvelistID}
+			if err := db.Create(&record).Error; err != nil {
+				t.Fatal(err)
+			}
+			dir := filepath.Join(root, "data/tmp/cvelist_components")
+			if err := os.MkdirAll(dir, 0o750); err != nil {
+				t.Fatal(err)
+			}
+			checkpoint := filepath.Join(dir, "job-1.checkpoint.json")
+			if err := writeCvelistJSON(checkpoint, &cvelistCheckpoint{Version: version, Archive: testCvelistAsset(), Stats: cvelistStats{Created: 500}, After: testCvelistID, Failures: map[string]string{}}); err != nil {
+				t.Fatal(err)
+			}
+			h := NewCVEListComponentsHandler(root, repo, nil, nil).(*cvelistComponentsHandler)
+			calls := 0
+			h.sourceFn = func(ctx context.Context, name string, previous *cvelistArchiveAsset, rps int, p service.ProgressReporter, _ cvelistGitHubAccess) (cvelistComponentSource, *cvelistArchiveAsset, error) {
+				return cvelistTestSource{fn: func(context.Context, string) (*cvelistSnapshot, error) { calls++; return &cvelistSnapshot{}, nil }}, testCvelistAsset(), nil
+			}
+			if err := h.Execute(context.Background(), entity.ScheduledJob{ID: 1, ConfigJSON: `{}`}, entity.ScheduledJobRun{ID: 1}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if calls != 1 {
+				t.Fatal("old cursor skipped CVE")
+			}
+			state, err := readCvelistCheckpoint(checkpoint)
+			if err != nil || state.Version != cvelistCheckpointVersion || state.Archive == nil || !state.Complete || state.Stats.Created != 0 {
+				t.Fatalf("state=%+v err=%v", state, err)
+			}
+		})
 	}
 }
 
