@@ -307,7 +307,7 @@ func TestCVEListArchiveRejectsBadDownloadAndRedirect(t *testing.T) {
 }
 
 func TestCVEListZIPCheckpointUpgrade(t *testing.T) {
-	for _, version := range []int{1, 2} {
+	for _, version := range []int{1, 2, 3} {
 		t.Run(fmt.Sprint(version), func(t *testing.T) {
 			db := newCvelistTestDB(t)
 			repo := repository.NewCVEListComponentsRepository(db)

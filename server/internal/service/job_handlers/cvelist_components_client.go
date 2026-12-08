@@ -94,6 +94,17 @@ func parseCvelistComponents(id string, body []byte) (*cvelistSnapshot, error) {
 		if utf8.RuneCountInString(product) > 2048 || (item.Vendor != nil && utf8.RuneCountInString(*item.Vendor) > 2048) {
 			return nil, errors.New("CNA 产品或厂商名称超过 2048 字符")
 		}
+		versions, filtered, err := filterCvelistUnknownVersions(item.Versions)
+		if err != nil {
+			return nil, err
+		}
+		// Removing every placeholder must not turn an unknown version into an
+		// all-versions match through defaultStatus=affected.
+		if filtered && bytes.Equal(versions, []byte("[]")) {
+			result.NotAffected++
+			continue
+		}
+		item.Versions = versions
 		affected, err := hasCvelistAffectedVersions(item.DefaultStatus, item.Versions)
 		if err != nil {
 			return nil, err
@@ -112,6 +123,9 @@ func parseCvelistComponents(id string, body []byte) (*cvelistSnapshot, error) {
 			return nil, err
 		}
 		productObject["product"] = productJSON
+		if filtered {
+			productObject["versions"] = item.Versions
+		}
 		canonical, err := json.Marshal(struct {
 			Affected         map[string]json.RawMessage `json:"affected"`
 			Configurations   json.RawMessage            `json:"configurations,omitempty"`
@@ -143,6 +157,39 @@ func parseCvelistComponents(id string, body []byte) (*cvelistSnapshot, error) {
 		})
 	}
 	return result, nil
+}
+
+// filterCvelistUnknownVersions removes placeholder versions while preserving
+// complete rules and exceptions for the remaining entries.
+func filterCvelistUnknownVersions(raw json.RawMessage) (json.RawMessage, bool, error) {
+	if len(raw) == 0 {
+		return raw, false, nil
+	}
+	var entries []json.RawMessage
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return nil, false, errors.New("versions 格式不合法")
+	}
+	kept := make([]json.RawMessage, 0, len(entries))
+	filtered := false
+	for _, entry := range entries {
+		var value struct {
+			Version string `json:"version"`
+		}
+		if err := json.Unmarshal(entry, &value); err != nil {
+			return nil, false, errors.New("versions 格式不合法")
+		}
+		version := strings.TrimSpace(value.Version)
+		if strings.EqualFold(version, "n/a") || strings.EqualFold(version, "unknown") {
+			filtered = true
+			continue
+		}
+		kept = append(kept, entry)
+	}
+	if !filtered {
+		return raw, false, nil
+	}
+	result, err := json.Marshal(kept)
+	return result, true, err
 }
 
 func hasCvelistAffectedVersions(defaultStatus *string, raw json.RawMessage) (bool, error) {

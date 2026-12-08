@@ -23,7 +23,7 @@ import (
 // CVEListComponentsJobType 从 CNA 同步明确受影响的产品及完整版本规则。
 const CVEListComponentsJobType = "cvelist_components.sync"
 
-const cvelistCheckpointVersion = 3
+const cvelistCheckpointVersion = 4
 
 type cvelistComponentsHandler struct {
 	apiKeys     service.ThirdPartyAPIKeyService
