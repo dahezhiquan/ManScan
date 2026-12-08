@@ -262,7 +262,7 @@ func TestCVEListTaskResumeAndRejectedFiltering(t *testing.T) {
 }
 
 func TestCVEListConfigValidation(t *testing.T) {
-	for _, raw := range []string{`null`, `[]`, `{"concurrency":0}`, `{"concurrency":-1}`, `{"concurrency":1.5}`, `{"concurrency":"5000"}`, `{"concurrency":9223372036854775808}`, `{"requests_per_second":100}`, `{"batch_size":1001}`, `{"url":"https://example.test"}`, `{} {}`} {
+	for _, raw := range []string{`null`, `[]`, `{"concurrency":0}`, `{"concurrency":-1}`, `{"concurrency":1.5}`, `{"concurrency":"5000"}`, `{"concurrency":9223372036854775808}`, `{"requests_per_second":100}`, `{"batch_size":0}`, `{"batch_size":-1}`, `{"batch_size":1.5}`, `{"batch_size":"5000"}`, `{"batch_size":9223372036854775808}`, `{"url":"https://example.test"}`, `{} {}`} {
 		if _, err := parseCvelistConfig(json.RawMessage(raw)); err == nil {
 			t.Fatalf("accepted %s", raw)
 		}
@@ -275,6 +275,21 @@ func TestCVEListConfigValidation(t *testing.T) {
 		cfg, err := parseCvelistConfig(raw)
 		if err != nil || cfg.Concurrency != concurrency {
 			t.Fatalf("concurrency=%d config=%+v err=%v", concurrency, cfg, err)
+		}
+	}
+}
+
+func TestCVEListLargeBatchConfig(t *testing.T) {
+	for _, source := range []string{"local", "remote"} {
+		for _, batchSize := range []int{1001, 5000, 2147483647} {
+			raw, err := json.Marshal(cvelistConfig{Source: source, BatchSize: batchSize, Concurrency: 5000, RequestsPerSecond: 2})
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg, err := parseCvelistConfig(raw)
+			if err != nil || cfg.BatchSize != batchSize || cfg.Concurrency != 5000 || cfg.Source != source {
+				t.Fatalf("config=%s parsed=%+v err=%v", raw, cfg, err)
+			}
 		}
 	}
 }

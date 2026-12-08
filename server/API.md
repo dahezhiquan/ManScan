@@ -3164,7 +3164,7 @@ curl -X POST 'http://127.0.0.1:8686/api/v1/scheduled-jobs' \
 | 参数 | 类型 | 必填 | 默认值 | 范围与说明 |
 | --- | --- | --- | --- | --- |
 | `source` | string | 否 | `remote` | `remote` 获取官方 Release；`local` 使用上传包 |
-| `batch_size` | integer | 否 | 500 | 1–1000，CVE 游标分页和断点保存批次 |
+| `batch_size` | integer | 否 | 500 | 正整数，取消业务上限，需在服务端 Go int 可表示范围内；CVE 游标分页和断点保存批次，可设置 5000。本地和远程模式均适用；不是数据库事务合并写入数量 |
 | `concurrency` | integer | 否 | 4 | 正整数，取消业务上限，需在服务端 Go int 可表示范围内；单批并行读取和解析 ZIP 条目数。实际并发及结果缓冲按 `min(concurrency, 本批有效待处理条目数)` 分配，例如 `batch_size=500`、`concurrency=5000` 时最多并行 500 个条目；不控制数据库写入并发。本地和远程模式均适用 |
 | `requests_per_second` | integer | 否 | 2 | 1–10，仅限制 Release 元数据和 ZIP 下载请求（含重试）；不限制本地 CVE 处理速度。兼容旧配置 |
 

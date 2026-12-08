@@ -44,7 +44,7 @@ func TestCVEListLocalUploadAndSync(t *testing.T) {
 			if err != nil || len(before) != 0 {
 				t.Fatal("upload must not write components", err)
 			}
-			config, err := json.Marshal(cvelistConfig{Source: "local", BatchSize: 500, Concurrency: 4, RequestsPerSecond: 2})
+			config, err := json.Marshal(cvelistConfig{Source: "local", BatchSize: 5000, Concurrency: 5000, RequestsPerSecond: 2})
 			if err != nil {
 				t.Fatal(err)
 			}

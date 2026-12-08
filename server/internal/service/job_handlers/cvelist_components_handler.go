@@ -81,8 +81,8 @@ func parseCvelistConfig(raw json.RawMessage) (cvelistConfig, error) {
 	if err := decoder.Decode(&cfg); err != nil {
 		return cfg, fmt.Errorf("解析 cvelist 配置失败: %w", err)
 	}
-	if cfg.BatchSize < 1 || cfg.BatchSize > 1000 || cfg.Concurrency < 1 || cfg.RequestsPerSecond < 1 || cfg.RequestsPerSecond > 10 {
-		return cfg, errors.New("batch_size 范围 1-1000，concurrency 必须为正整数，requests_per_second 范围 1-10")
+	if cfg.BatchSize < 1 || cfg.Concurrency < 1 || cfg.RequestsPerSecond < 1 || cfg.RequestsPerSecond > 10 {
+		return cfg, errors.New("batch_size、concurrency 必须为正整数，requests_per_second 范围 1-10")
 	}
 	if cfg.Source != "remote" && cfg.Source != "local" {
 		return cfg, errors.New("source 必须为 remote 或 local")
@@ -229,13 +229,15 @@ func (h *cvelistComponentsHandler) executeLocked(ctx context.Context, repo repos
 	for _, id := range retryIDs {
 		retried[id] = true
 	}
-	for start := 0; start < len(retryIDs); start += cfg.BatchSize {
-		if err := h.processBatch(ctx, repo, source, retryIDs[start:min(start+cfg.BatchSize, len(retryIDs))], cfg.Concurrency, state, progress); err != nil {
+	for start := 0; start < len(retryIDs); {
+		end := start + min(cfg.BatchSize, len(retryIDs)-start)
+		if err := h.processBatch(ctx, repo, source, retryIDs[start:end], cfg.Concurrency, state, progress); err != nil {
 			return err
 		}
 		if err := writeCvelistJSON(checkpointPath, state); err != nil {
 			return err
 		}
+		start = end
 	}
 	for {
 		if err := ctx.Err(); err != nil {
