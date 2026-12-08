@@ -58,6 +58,41 @@ yum install -y chromium
 yum install -y fontconfig wqy-microhei-fonts wqy-zenhei-fonts
 ```
 
+4、上传特制的 libpcap 到 /work/manscan/ ，防止端口扫描的 【主机存活探测阶段】 不兼容
+
+- server/install/libpcap-musl-amd64-1.10.5.tar.gz
+- server/install/libpcap-musl-amd64-1.10.5.tar.gz.sha256
+
+执行安装命令：
+
+```bash
+cd /work/manscan &&
+sha256sum -c libpcap-musl-amd64-1.10.5.tar.gz.sha256 &&
+tar --no-same-owner -xzf libpcap-musl-amd64-1.10.5.tar.gz &&
+chown -R root:root libpcap-musl &&
+chmod -R go-w libpcap-musl &&
+LD_LIBRARY_PATH=/work/manscan/libpcap-musl/lib \
+  /lib/ld-musl-x86_64.so.1 --list \
+  /work/manscan/libpcap-musl/lib/libpcap.so.1
+```
+确认没有缺库或缺符号错误后，配置服务加载私有库：
+
+```bash
+systemctl edit manscan.service
+```
+加入以下内容；若已有 LD_LIBRARY_PATH，保留原有必要目录：
+```text
+[Service]
+Environment="LD_LIBRARY_PATH=/work/manscan/libpcap-musl/lib"
+```
+在允许中断运行任务的窗口重启：
+
+
+```bash
+systemctl daemon-reload
+systemctl restart manscan.service
+```
+
 
 ### 模版部署
 
