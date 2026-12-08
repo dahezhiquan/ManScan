@@ -54,7 +54,7 @@ func TestCVEListBatchCommitVisibilityAndQueryCount(t *testing.T) {
 		return nil
 	})
 	h := &cvelistComponentsHandler{}
-	if err := h.processBatch(ctx, repo, source, ids, 16, state, reporter); err != nil {
+	if err := h.processBatch(ctx, repo, source, ids, 16, cvelistDefaultWriteBatchSize, state, reporter); err != nil {
 		t.Fatal(err)
 	}
 	if state.Stats.Created != 250 || state.Stats.Processed != 250 || len(visible) < 3 {
@@ -65,7 +65,7 @@ func TestCVEListBatchCommitVisibilityAndQueryCount(t *testing.T) {
 	}
 	t.Logf("250 CVEs: %d bulk reads, %d bulk inserts; committed progress %v", queries, inserts, visible)
 	queries, inserts = 0, 0
-	if err := h.processBatch(ctx, repo, source, ids, 16, state, nil); err != nil {
+	if err := h.processBatch(ctx, repo, source, ids, 16, cvelistDefaultWriteBatchSize, state, nil); err != nil {
 		t.Fatal(err)
 	}
 	if state.Stats.Created != 250 || state.Stats.Unchanged != 250 || queries != 6 || inserts != 0 {
@@ -101,7 +101,7 @@ func TestCVEListBatchFailureRollsBackAndIsolatesCVE(t *testing.T) {
 	repo := repository.NewCVEListComponentsRepository(db)
 	state := &cvelistCheckpoint{Failures: map[string]string{}}
 	h := &cvelistComponentsHandler{}
-	if err := h.processBatch(ctx, repo, source, ids, 2, state, nil); err != nil {
+	if err := h.processBatch(ctx, repo, source, ids, 2, cvelistDefaultWriteBatchSize, state, nil); err != nil {
 		t.Fatal(err)
 	}
 	if state.Stats.Created != 1 || state.Stats.Deleted != 1 || len(state.Failures) != 1 || state.Failures[ids[1]] == "" {
@@ -182,7 +182,7 @@ func TestCVEListBatchProgressFailureStopsWriting(t *testing.T) {
 	want := errors.New("progress unavailable")
 	reporter := githubProgressFunc(func(context.Context, int64, int64, string, string) error { return want })
 	h := &cvelistComponentsHandler{}
-	err = h.processBatch(context.Background(), repo, cvelistTestSource{fn: func(context.Context, string) (*cvelistSnapshot, error) { return snapshot, nil }}, []string{testCvelistID}, 1, state, reporter)
+	err = h.processBatch(context.Background(), repo, cvelistTestSource{fn: func(context.Context, string) (*cvelistSnapshot, error) { return snapshot, nil }}, []string{testCvelistID}, 1, cvelistDefaultWriteBatchSize, state, reporter)
 	if !errors.Is(err, want) || len(state.Failures) != 0 || state.Stats.Created != 0 {
 		t.Fatalf("state=%+v err=%v", state, err)
 	}

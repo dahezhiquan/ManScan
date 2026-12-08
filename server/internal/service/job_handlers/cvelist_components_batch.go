@@ -12,8 +12,11 @@ import (
 	"ManScan/server/internal/service"
 )
 
-// Bound transactions independently of the user-configured ZIP read batch.
-const cvelistWriteBatchSize = 100
+// Transaction grouping and parser buffering have independent limits.
+const (
+	cvelistDefaultWriteBatchSize = 100
+	cvelistResultBufferSize      = 100
+)
 
 type cvelistSyncResult struct {
 	id       string

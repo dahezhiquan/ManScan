@@ -37,6 +37,7 @@ type cvelistComponentsHandler struct {
 type cvelistConfig struct {
 	Source            string `json:"source"`
 	BatchSize         int    `json:"batch_size"`
+	WriteBatchSize    int    `json:"write_batch_size,omitempty"`
 	Concurrency       int    `json:"concurrency"`
 	RequestsPerSecond int    `json:"requests_per_second"`
 }
@@ -71,7 +72,7 @@ func NewCVEListComponentsHandler(rootDir string, repo repository.CVEListComponen
 func (h *cvelistComponentsHandler) Type() string { return CVEListComponentsJobType }
 
 func parseCvelistConfig(raw json.RawMessage) (cvelistConfig, error) {
-	cfg := cvelistConfig{Source: "remote", BatchSize: 500, Concurrency: 4, RequestsPerSecond: 2}
+	cfg := cvelistConfig{Source: "remote", BatchSize: 500, WriteBatchSize: cvelistDefaultWriteBatchSize, Concurrency: 4, RequestsPerSecond: 2}
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
 	}
@@ -83,8 +84,8 @@ func parseCvelistConfig(raw json.RawMessage) (cvelistConfig, error) {
 	if err := decoder.Decode(&cfg); err != nil {
 		return cfg, fmt.Errorf("解析 cvelist 配置失败: %w", err)
 	}
-	if cfg.BatchSize < 1 || cfg.Concurrency < 1 || cfg.RequestsPerSecond < 1 || cfg.RequestsPerSecond > 10 {
-		return cfg, errors.New("batch_size、concurrency 必须为正整数，requests_per_second 范围 1-10")
+	if cfg.BatchSize < 1 || cfg.WriteBatchSize < 1 || cfg.Concurrency < 1 || cfg.RequestsPerSecond < 1 || cfg.RequestsPerSecond > 10 {
+		return cfg, errors.New("batch_size、write_batch_size、concurrency 必须为正整数，requests_per_second 范围 1-10")
 	}
 	if cfg.Source != "remote" && cfg.Source != "local" {
 		return cfg, errors.New("source 必须为 remote 或 local")
@@ -249,7 +250,7 @@ func (h *cvelistComponentsHandler) executeLocked(ctx context.Context, repo repos
 	}
 	for start := 0; start < len(retryIDs); {
 		end := start + min(cfg.BatchSize, len(retryIDs)-start)
-		if err := h.processBatch(ctx, repo, source, retryIDs[start:end], cfg.Concurrency, state, progress); err != nil {
+		if err := h.processBatch(ctx, repo, source, retryIDs[start:end], cfg.Concurrency, cfg.WriteBatchSize, state, progress); err != nil {
 			return err
 		}
 		if err := writeCvelistJSON(checkpointPath, state); err != nil {
@@ -281,7 +282,7 @@ func (h *cvelistComponentsHandler) executeLocked(ctx context.Context, repo repos
 				}
 			}
 		}
-		if err := h.processBatch(ctx, repo, source, pending, cfg.Concurrency, state, progress); err != nil {
+		if err := h.processBatch(ctx, repo, source, pending, cfg.Concurrency, cfg.WriteBatchSize, state, progress); err != nil {
 			return err
 		}
 		state.After = ids[len(ids)-1]
@@ -313,7 +314,7 @@ func (h *cvelistComponentsHandler) executeLocked(ctx context.Context, repo repos
 	return nil
 }
 
-func (h *cvelistComponentsHandler) processBatch(ctx context.Context, repo repository.CVEListComponentsRepository, source cvelistComponentSource, ids []string, concurrency int, state *cvelistCheckpoint, progress service.ProgressReporter) error {
+func (h *cvelistComponentsHandler) processBatch(ctx context.Context, repo repository.CVEListComponentsRepository, source cvelistComponentSource, ids []string, concurrency, writeBatchSize int, state *cvelistCheckpoint, progress service.ProgressReporter) error {
 	work := make(chan string, len(ids))
 	queued := 0
 	// Eligibility is checked in bulk inside each write transaction.
@@ -331,7 +332,7 @@ func (h *cvelistComponentsHandler) processBatch(ctx context.Context, repo reposi
 	fetchCtx, cancel := context.WithCancel(ctx)
 	// Allocate workers and buffers only for entries actually queued in this batch.
 	workerCount := min(concurrency, queued)
-	results := make(chan cvelistSyncResult, min(workerCount, cvelistWriteBatchSize))
+	results := make(chan cvelistSyncResult, min(workerCount, cvelistResultBufferSize))
 	var workers sync.WaitGroup
 	for n := 0; n < workerCount; n++ {
 		workers.Add(1)
@@ -356,7 +357,7 @@ func (h *cvelistComponentsHandler) processBatch(ctx context.Context, repo reposi
 	ticker := time.NewTicker(5 * time.Second)
 	defer ticker.Stop()
 	completed := 0
-	pending := make([]cvelistSyncResult, 0, cvelistWriteBatchSize)
+	pending := make([]cvelistSyncResult, 0, min(writeBatchSize, queued))
 	flush := func() error {
 		if len(pending) == 0 {
 			return nil
@@ -434,7 +435,7 @@ func (h *cvelistComponentsHandler) processBatch(ctx context.Context, repo reposi
 				continue
 			}
 			pending = append(pending, result)
-			if len(pending) >= cvelistWriteBatchSize {
+			if len(pending) >= writeBatchSize {
 				if err := flush(); err != nil {
 					return err
 				}
