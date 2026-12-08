@@ -3151,6 +3151,48 @@ curl -X POST 'http://127.0.0.1:8686/api/v1/scheduled-jobs' \
 - 共享范围：限流状态保存在当前服务进程内，重启后清空；多个服务进程或实例之间不共享额度。
 - 初始化 SQL：`docs/SQL/insert_manscan_scheduled_job_cve_file_names.sql`，可重复执行，不会重复插入同一 `job_type`。
 
+### 内置任务：CVE 受影响产品和版本同步
+
+- `job_type`：`cvelist_components.sync`。建议计划 `0 3 * * *`，时区 `Asia/Shanghai`；`timeout_seconds: 0` 表示不限制整轮执行时间。每轮从官方 Release 全量 ZIP 读取本地情报库需要的 CVE，不再逐个请求 raw JSON；耗时取决于压缩包下载、ZIP 解析和数据库写入。
+- 范围：遍历情报主表中合法的 `CVE-YYYY-NNNN...` 编号，按编号去重；任一同编号记录的状态经去除首尾空白、忽略大小写后为 `rejected`，则排除整个编号。不按风险等级、POC、KEV 或模板筛选。CT/AVD 编号不通过描述猜测关联 CVE。
+- 来源：请求 `https://api.github.com/repos/CVEProject/cvelistV5/releases/latest`，选择唯一的 `YYYY-MM-DD_all_CVEs_at_midnight.zip` 或 `.zip.zip` 全量资产；先通过资产 API 下载，失败后尝试该 Release 的官方浏览器下载链接。兼容直接包含 CVE JSON 的 ZIP 和单层嵌套 ZIP，不下载增量包，也不逐条回退 raw JSON。仅解析 CNA，JSON 支持格式 5.0、5.1、5.1.0、5.1.1、5.2、5.2.0。公共请求不发送凭据；`api_key_id` 应省略或为 null，不使用 `GITHUB_TOKEN`。
+- 数据时效：全量资产是该日期 UTC 午夜快照，即使挂在较新的小时 Release 下，也不包含该日所有小时增量。包内未收录的新 CVE 记为失败并保留原组件，下轮全量包补齐后重试。
+- `config_json` 为 JSON 字符串；可用 `{}`，也可配置下表参数。未知参数或越界配置返回 `40001`。
+
+| 参数 | 类型 | 必填 | 默认值 | 范围与说明 |
+| --- | --- | --- | --- | --- |
+| `batch_size` | integer | 否 | 500 | 1–1000，CVE 游标分页和断点保存批次 |
+| `concurrency` | integer | 否 | 4 | 1–8，单批并行读取和解析 ZIP 条目数 |
+| `requests_per_second` | integer | 否 | 2 | 1–10，仅限制 Release 元数据和 ZIP 下载请求（含重试）；不限制本地 CVE 处理速度。兼容旧配置 |
+
+- 产品筛选：`product` 缺失、null、空串或纯空白时直接丢弃，不以 `packageName` 替代。仅保留版本规则明确声明 `affected`（包括 changes 切换到 affected），或有效 `defaultStatus=affected` 的产品；仅 unknown/unaffected 或没有影响规则的产品不入库。明确受影响是 CNA 声明，不表示已经通过扫描验证。版本状态只针对对应范围；产品条目并不表示所有版本均受影响。
+- 版本保存：保留整个 `versions`，包含 `version/status/versionType/lessThan/lessThanOrEqual/changes` 和不受影响例外。`default_status` 缺失时为 null，不默认 unaffected。格式错误、两个范围上限、缺少范围比较类型、重复 changes 点等使该 CVE 整体失败；semver 另检查倒置/空范围和切换点顺序。其他生态保持原规则，不做字符串版本比较。本任务不执行资产版本匹配。
+- `affected_raw` 是 `{ "affected": <原产品条目>, "configurations": <CNA配置条件，可省略>, "cpeApplicability": <CNA适用条件，可省略> }`；保留平台、模块、包标识等限制。产品名去除首尾空白，厂商和产品最多 2048 字符，超限报错而非截断。字段不包含 `cve_updated_at`、`provider_updated_at`、`synced_at`。
+- 写入：每个 CVE 独立事务，组件 `source=cvelist`；相同 `component_key` 不更新、不重复插入，新 key 插入，旧 key 删除。key 是规范化 JSON 的 SHA-256，版本范围变化会替换行，内部组件 ID 不保证稳定。成功的空结果清理旧 cvelist 行；不修改 VulnX 组件及其类别、行业等字段。组件唯一键为 `(vulnerability_id, source, component_key)`。
+- rejected：请求到编号一致的官方 REJECTED 记录后，将主表同编号记录标记 rejected，并在同一事务中清理其 cvelist 组件；保留其他来源组件。本地已 rejected 的编号直接跳过，不额外清理历史组件。
+- 下载与校验：元数据请求超时 30 秒，单次 ZIP 下载超时 2 小时；每个下载来源最多尝试 3 次，重试间隔 1/2 秒，进度每 5 秒刷新。ZIP 最大 8 GiB，下载大小必须匹配 Release 元数据；上游提供 `sha256:` digest 时必须一致，同时保存本地 SHA-256。下载完成后原子替换缓存，失败清理临时文件。下载重定向仅允许 HTTPS GitHub 官方资产域名，不访问 JSON 内 URL。
+- 本地读取：不将 CVE JSON 全部解压落盘，直接按编号读取 ZIP 条目；若外层包中只有一个内层 ZIP，则限量解压该 ZIP 到随机临时文件，处理结束后删除。最大 200 万 ZIP 条目，单个 CVE 解压后最大 16 MiB，检查重复编号、不安全路径及读取时的 CRC。缓存最多 8 GiB；嵌套格式需要额外最多 8 GiB 临时空间，更新下载期间旧缓存也会暂时保留。
+- 异常：下载/校验/ZIP 索引失败时不开始本轮写库，保留已提交数据；包内缺失某个 CVE、CRC/JSON 错误、编号不匹配、不支持格式、解析或写库失败时保留该 CVE 原组件并记录失败，继续其他编号。没有逐条 HTTP 补偿；成功解析的空影响结果仍按前述规则清理旧组件。
+- 压缩包校验与替换：每次执行查询最新 Release，并检查已有 ZIP 的大小和实际 SHA-256。与官方摘要一致则直接复用；上游未提供摘要时，仅在资产 ID、Release、文件名、大小一致且本地 SHA-256 与上次成功记录一致时复用。校验不一致、本地包缺失或无法确认一致时才下载新包。使用 `data/tmp/cvelist_components/job-<任务ID>.archive.zip` 固定路径，新包下载完整且大小、摘要校验通过后原子替换旧包，旧文件不再保留。下载失败或新包校验失败时保留旧包并报错，不回退用旧包继续同步。同一任务仅保留一个正式压缩包，下载期间旧包与临时新包短暂共存。
+- 处理断点：`job-<任务ID>.checkpoint.json` 保存版本 2 断点及 Release、资产 ID、文件名、大小和 SHA-256。只有上轮未完成、且本次校验通过的 ZIP SHA-256 与上轮完全一致时才恢复处理游标；压缩包变化、旧版断点或上一轮完成时，重置游标进行全量检查，避免漏掉旧游标之前发生变化的 CVE。失败编号优先重试，唯一键保证重复处理幂等。下载不支持字节级断点续传；强制终止进程遗留的 `.cvelist-download-*` / `.cvelist-inner-*` 临时文件可在确认任务停止后清理。
+- 并发：同一进程的处理器互斥；MySQL 同一数据库使用连接级命名锁，防止不同任务 ID/不同服务实例同时执行组件同步。单 CVE 提交时再次锁定主表记录并检查 rejected。任务占用一条专用数据库连接，连接池须允许其他请求使用连接。
+- 结果：完成后保存 `data/tmp/cvelist_components/run-<执行ID>.json`，包含计数和失败编号/原因，可从执行记录产出下载。统计处理次数、新增、删除、无变化、rejected、空产品、无明确影响、无效编号和失败数；重试会计入处理次数。分页期间总量未知，`progress_total=0`，通过阶段说明查看进度。有失败时执行状态为 failed，成功 CVE 不回滚；错误通过任务执行记录返回，不增加 HTTP 错误码。
+- SQL：已有库先执行 `docs/SQL/alter_manscan_vulnerability_intelligence_components_cvelist.sql`；新库使用更新后的组件、漏洞主表建表 SQL。升级后可通过下述 API 创建任务，或在服务启动前执行 `docs/SQL/insert_manscan_scheduled_job_cvelist_components.sql`。SQL 不由服务自动执行。
+- 创建请求：`POST /api/v1/scheduled-jobs`，需要管理员登录。响应为统一 `{code,message,data}`，`data` 为任务对象；立即触发仍使用 `POST /api/v1/scheduled-jobs/:id/trigger`，返回 HTTP 202 和 `data.run`。沿用定时任务错误码 `40001/40101/40301/40401/50001`，含义见本节通用接口。
+
+```json
+{
+  "name": "CVE受影响产品版本同步",
+  "job_type": "cvelist_components.sync",
+  "cron_expr": "0 3 * * *",
+  "timezone": "Asia/Shanghai",
+  "enabled": true,
+  "concurrency_policy": "forbid",
+  "timeout_seconds": 0,
+  "config_json": "{\"batch_size\":500,\"concurrency\":4,\"requests_per_second\":2}"
+}
+```
+
 ### 内置任务：VulnX 新增漏洞更新
 
 - `job_type`：`vulnx_vulnerability.sync`
@@ -3161,7 +3203,7 @@ curl -X POST 'http://127.0.0.1:8686/api/v1/scheduled-jobs' \
 - 并发与限流：每次最多并行处理 8 个 CVE；配置 `api_key_id` 后，每次 CVE 请求（包括重试）都复用服务启动时创建的共享限流器，按该 Key 的 `rate_limit_per_minute` 放行。同一 Key 的任务和并发执行共享额度，限流等待支持取消和超时。使用 `PDCP_API_KEY` 环境变量时没有服务端配置的限额，也不启用服务端限流，仍受 ProjectDiscovery API 自身限流约束。
 - 更新范围：每个 CVE 查询 `https://api.projectdiscovery.io/v2/vulnerability/{CVE}`，在一个数据库事务中按 CVE 替换以下五张表的完整快照：
   - `manscan_vulnerability_intelligence_records`：`data` 中漏洞画像、时间、CVSS、CWE、EPSS、暴露主机数、HackerOne、POC、产品、厂商、修复、严重性、状态、漏洞类型和影响字段。
-  - `manscan_vulnerability_intelligence_components`：`affected_products[]` 的 CPE、类别、部署方式、行业、产品、摘要和厂商。
+  - `manscan_vulnerability_intelligence_components`：`affected_products[]` 的 CPE、类别、部署方式、行业、产品、摘要和厂商；仅替换 `source=vulnx` 的组件，保留 cvelist 的产品版本规则。
   - `manscan_vulnerability_intelligence_articles`：`citations[]` 的添加时间、来源和 URL。
   - `manscan_vulnerability_intelligence_pocs`：`pocs[]` 的添加时间、来源和 URL。
   - `manscan_vulnerability_intelligence_shodan_exposures`：`exposure.values[]` 的产品 ID、暴露主机数和 Shodan 查询语句。
@@ -3379,6 +3421,8 @@ curl -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \
 - 请求方法和路径：`GET /api/v1/vulnerability-intelligence-records/:vulnerability_id`，需要登录。
 - 请求参数：路径参数 `vulnerability_id`，必填字符串，按完整编号精确查询，去除首尾空白后长度为 1-128 字节，不允许 NUL、回车、换行或制表符。编号应按 URL 路径规则编码。
 - 响应格式：统一响应 envelope 中的 `data` 包含 `records`、`articles`、`components`、`pocs`、`shodan_exposures` 五个数组，对应五张 `manscan_vulnerability_intelligence_*` 表的全部字段，字段名为数据库小写下划线命名。`records` 返回同一编号来自不同来源、状态不为 `rejected`（大小写不敏感）的记录，空状态记录仍保留；若该编号只有 `rejected` 记录，则返回 `40401`。其余数组按相同编号查询，无关联行时返回 `[]`。各数组按 `id ASC` 排序，可空字段返回 `null`。
+- `components[]` 新增字段：`source`（string，来源）、`component_key`（string，条目摘要）、`default_status`（string/null）、`versions`（JSON数组/null）、`affected_raw`（JSON对象/null）。旧 VulnX 行的后三个字段为 null；cvelist 行保存 CNA 完整版本规则及适用条件。仅查看本任务结果时按响应中的 `source=cvelist` 区分；此接口没有新增 source 查询参数。版本中的 unaffected/unknown 是必须保留的例外，不能把全部 versions 都解释为受影响。原字段及错误码保持不变。
+
 - 字段与空值约定：每条记录始终返回该表的全部字段，数据库 `NULL` 显式输出为 JSON `null`，不省略字段，也不替换为 `""`、`0`、`false` 或 `[]`。JSON 数组列（`cwe`、`vulnerability_impact`、`cpe`、`search_queries`）为 `NULL` 时返回 `null`，存储空数组时返回 `[]`；无关联行时，表对应的顶层数组返回 `[]`。详情中的 `is_kev`、`is_vkev` 分别返回原始字段，不采用列表接口的合并值。
 - 错误码：`40001` 编号非法，`40101` 未登录或令牌无效，`40401` 主记录不存在，`50001` 数据库查询失败。
 - 使用示例：
@@ -3443,6 +3487,11 @@ curl -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \
     "components": [{
       "id": 3,
       "vulnerability_id": "CVE-2026-12345",
+      "source": "vulnx",
+      "component_key": "50d858e0985ecc7f60418aaf0cc5ab587f42c2570a884095a9e8ccacd0f6545c",
+      "default_status": null,
+      "versions": null,
+      "affected_raw": null,
       "cpe": [],
       "category": null,
       "deployment_model": null,

@@ -94,6 +94,9 @@ func Run() error {
 	scheduledJobRepository := repository.NewScheduledJobRepository(db)
 	scheduledJobRunRepository := repository.NewScheduledJobRunRepository(db)
 	jobHandlerRegistry := service.NewJobHandlerRegistry()
+	if err := jobHandlerRegistry.Register(jobhandlers.NewCVEListComponentsHandler(cfg.RootDir, repository.NewCVEListComponentsRepository(db))); err != nil {
+		return fmt.Errorf("注册 CVE 组件同步任务失败: %w", err)
+	}
 	apiKeyRateLimiter := service.NewAPIKeyRateLimiter(thirdPartyAPIKeyService)
 	eipSyncRepository := repository.NewAssetConfigCenterSyncRepository(db)
 	if err := jobHandlerRegistry.Register(jobhandlers.NewEIPSyncHandler(cfg.EIP.PlatformURL, eipSyncRepository, thirdPartyAPIKeyService, apiKeyRateLimiter)); err != nil {
