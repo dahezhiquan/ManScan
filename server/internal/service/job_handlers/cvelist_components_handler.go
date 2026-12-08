@@ -6,12 +6,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"ManScan/server/internal/model/entity"
 	"ManScan/server/internal/repository"
@@ -22,10 +24,12 @@ import (
 const CVEListComponentsJobType = "cvelist_components.sync"
 
 type cvelistComponentsHandler struct {
-	rootDir  string
-	repo     repository.CVEListComponentsRepository
-	gate     chan struct{}
-	sourceFn cvelistSourceFactory
+	apiKeys     service.ThirdPartyAPIKeyService
+	rateLimiter service.APIKeyRateLimiter
+	rootDir     string
+	repo        repository.CVEListComponentsRepository
+	gate        chan struct{}
+	sourceFn    cvelistSourceFactory
 }
 
 type cvelistConfig struct {
@@ -55,8 +59,8 @@ type cvelistCheckpoint struct {
 }
 
 // NewCVEListComponentsHandler 创建可恢复的全量 CVE 组件同步任务。
-func NewCVEListComponentsHandler(rootDir string, repo repository.CVEListComponentsRepository) service.JobHandler {
-	return &cvelistComponentsHandler{rootDir: rootDir, repo: repo, gate: make(chan struct{}, 1), sourceFn: prepareCvelistArchive}
+func NewCVEListComponentsHandler(rootDir string, repo repository.CVEListComponentsRepository, apiKeys service.ThirdPartyAPIKeyService, rateLimiter service.APIKeyRateLimiter) service.JobHandler {
+	return &cvelistComponentsHandler{rootDir: rootDir, repo: repo, apiKeys: apiKeys, rateLimiter: rateLimiter, gate: make(chan struct{}, 1), sourceFn: prepareCvelistArchive}
 }
 
 func (h *cvelistComponentsHandler) Type() string { return CVEListComponentsJobType }
@@ -93,9 +97,6 @@ func (h *cvelistComponentsHandler) Execute(ctx context.Context, job entity.Sched
 	if job.ID <= 0 || run.ID <= 0 || h.repo == nil {
 		return errors.New("任务或仓储未初始化")
 	}
-	if job.APIKeyID != nil {
-		return errors.New("cvelist 组件任务使用公开 Release ZIP，无需配置 api_key_id")
-	}
 	select {
 	case h.gate <- struct{}{}:
 		defer func() { <-h.gate }()
@@ -107,7 +108,44 @@ func (h *cvelistComponentsHandler) Execute(ctx context.Context, job entity.Sched
 	})
 }
 
+// githubAccess 只使用任务明确关联的 GitHub Key，不自动选择其他任务的凭据。
+func (h *cvelistComponentsHandler) githubAccess(ctx context.Context, id *int64) (cvelistGitHubAccess, error) {
+	if id == nil {
+		return cvelistGitHubAccess{}, nil
+	}
+	if *id <= 0 || h.apiKeys == nil || h.rateLimiter == nil {
+		return cvelistGitHubAccess{}, errors.New("GitHub API Key ID 无效或密钥/限流服务未初始化")
+	}
+	item, err := h.apiKeys.Get(ctx, *id)
+	if err != nil {
+		return cvelistGitHubAccess{}, fmt.Errorf("读取 GitHub API Key 配置失败: %w", err)
+	}
+	if item == nil {
+		return cvelistGitHubAccess{}, errors.New("GitHub API Key 配置不存在")
+	}
+	u, err := url.Parse(strings.TrimSpace(item.PlatformURL))
+	if err != nil || u.Scheme != "https" || u.User != nil || (u.Port() != "" && u.Port() != "443") ||
+		(!strings.EqualFold(u.Hostname(), "github.com") && !strings.EqualFold(u.Hostname(), "api.github.com") && !strings.EqualFold(u.Hostname(), "www.github.com")) {
+		return cvelistGitHubAccess{}, errors.New("api_key_id 必须关联 HTTPS GitHub 平台的 API Key")
+	}
+	plaintext, err := h.apiKeys.GetPlaintext(ctx, *id)
+	if err != nil {
+		return cvelistGitHubAccess{}, fmt.Errorf("读取 GitHub API Key 失败: %w", err)
+	}
+	if plaintext == nil || strings.TrimSpace(plaintext.Key) == "" || len(plaintext.Key) > 512 || strings.IndexFunc(plaintext.Key, unicode.IsControl) >= 0 {
+		return cvelistGitHubAccess{}, errors.New("GitHub API Key 为空或格式不合法")
+	}
+	keyID := *id
+	return cvelistGitHubAccess{token: plaintext.Key, beforeRequest: func(ctx context.Context) error {
+		return h.rateLimiter.Wait(ctx, keyID)
+	}}, nil
+}
+
 func (h *cvelistComponentsHandler) executeLocked(ctx context.Context, repo repository.CVEListComponentsRepository, job entity.ScheduledJob, run entity.ScheduledJobRun, cfg cvelistConfig, progress service.ProgressReporter) (resultErr error) {
+	access, err := h.githubAccess(ctx, job.APIKeyID)
+	if err != nil {
+		return err
+	}
 	dir := filepath.Join(h.rootDir, "data", "tmp", "cvelist_components")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
 		return err
@@ -118,7 +156,7 @@ func (h *cvelistComponentsHandler) executeLocked(ctx context.Context, repo repos
 		return err
 	}
 	archivePath := filepath.Join(dir, fmt.Sprintf("job-%d.archive.zip", job.ID))
-	source, asset, err := h.sourceFn(ctx, archivePath, state.Archive, cfg.RequestsPerSecond, progress)
+	source, asset, err := h.sourceFn(ctx, archivePath, state.Archive, cfg.RequestsPerSecond, progress, access)
 	if err != nil {
 		return err
 	}

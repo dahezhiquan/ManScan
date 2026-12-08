@@ -32,7 +32,7 @@ type cvelistComponentSource interface {
 	close() error
 }
 
-type cvelistSourceFactory func(context.Context, string, *cvelistArchiveAsset, int, service.ProgressReporter) (cvelistComponentSource, *cvelistArchiveAsset, error)
+type cvelistSourceFactory func(context.Context, string, *cvelistArchiveAsset, int, service.ProgressReporter, cvelistGitHubAccess) (cvelistComponentSource, *cvelistArchiveAsset, error)
 
 // Archive identity is task checkpoint metadata, not a component-table timestamp.
 type cvelistArchiveAsset struct {
@@ -68,14 +68,22 @@ func (a *cvelistArchiveAsset) downloadURL() string {
 	return "https://github.com/CVEProject/cvelistV5/releases/download/" + a.Release + "/" + a.Name
 }
 
+// cvelistGitHubAccess 仅在内存中传递凭据，不写入断点或任务产出。
+type cvelistGitHubAccess struct {
+	token         string
+	beforeRequest func(context.Context) error
+}
+
 type cvelistArchiveClient struct {
+	access     cvelistGitHubAccess
 	httpClient *http.Client
 	progress   *githubTreeProgress
 	limiter    *rate.Limiter
 }
 
-func prepareCvelistArchive(ctx context.Context, archivePath string, previous *cvelistArchiveAsset, requestsPerSecond int, reporter service.ProgressReporter) (cvelistComponentSource, *cvelistArchiveAsset, error) {
+func prepareCvelistArchive(ctx context.Context, archivePath string, previous *cvelistArchiveAsset, requestsPerSecond int, reporter service.ProgressReporter, access cvelistGitHubAccess) (cvelistComponentSource, *cvelistArchiveAsset, error) {
 	c := &cvelistArchiveClient{
+		access:     access,
 		httpClient: &http.Client{Timeout: 2 * time.Hour},
 		progress:   &githubTreeProgress{reporter: reporter, directory: "CVE 全量 ZIP"},
 		limiter:    rate.NewLimiter(rate.Limit(requestsPerSecond), 1),
@@ -168,13 +176,29 @@ func (c *cvelistArchiveClient) retry(ctx context.Context, message string, fn fun
 	return last
 }
 
+func (c *cvelistArchiveClient) authorize(req *http.Request) error {
+	if c.access.beforeRequest != nil {
+		if err := c.access.beforeRequest(req.Context()); err != nil {
+			return err
+		}
+	}
+	if c.access.token != "" {
+		req.Header.Set("Authorization", "Bearer "+c.access.token)
+	}
+	return nil
+}
+
 func (c *cvelistArchiveClient) latest(ctx context.Context) (*cvelistArchiveAsset, error) {
-	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://api.github.com/repos/CVEProject/cvelistV5/releases/latest", nil)
 	if err != nil {
 		return nil, err
 	}
+	if err := c.authorize(req); err != nil {
+		return nil, err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	req = req.WithContext(ctx)
 	req.Header.Set("Accept", "application/vnd.github+json")
 	req.Header.Set("User-Agent", "manscan-cvelist-components")
 	client := *c.httpClient
@@ -239,6 +263,11 @@ func (c *cvelistArchiveClient) download(ctx context.Context, destination string,
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {
 		return err
+	}
+	if useAPI {
+		if err := c.authorize(req); err != nil {
+			return err
+		}
 	}
 	req.Header.Set("Accept", "application/octet-stream")
 	req.Header.Set("User-Agent", "manscan-cvelist-components")

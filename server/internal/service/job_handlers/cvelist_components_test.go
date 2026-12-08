@@ -218,11 +218,11 @@ func TestCVEListTaskResumeAndRejectedFiltering(t *testing.T) {
 		t.Fatalf("next page=%v err=%v", ids, err)
 	}
 	root := t.TempDir()
-	handler := NewCVEListComponentsHandler(root, repo).(*cvelistComponentsHandler)
+	handler := NewCVEListComponentsHandler(root, repo, nil, nil).(*cvelistComponentsHandler)
 	var mu sync.Mutex
 	calls := map[string]int{}
 	fail := true
-	handler.sourceFn = func(context.Context, string, *cvelistArchiveAsset, int, service.ProgressReporter) (cvelistComponentSource, *cvelistArchiveAsset, error) {
+	handler.sourceFn = func(context.Context, string, *cvelistArchiveAsset, int, service.ProgressReporter, cvelistGitHubAccess) (cvelistComponentSource, *cvelistArchiveAsset, error) {
 		return cvelistTestSource{fn: func(ctx context.Context, id string) (*cvelistSnapshot, error) {
 			mu.Lock()
 			calls[id]++
@@ -291,13 +291,13 @@ func TestCVEListInterruptedResumeAndParseFailurePreservation(t *testing.T) {
 	}
 	repo := repository.NewCVEListComponentsRepository(db)
 	root := t.TempDir()
-	handler := NewCVEListComponentsHandler(root, repo).(*cvelistComponentsHandler)
+	handler := NewCVEListComponentsHandler(root, repo, nil, nil).(*cvelistComponentsHandler)
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	interrupt := true
 	malformed := false
 	calls := make(map[string]int)
-	handler.sourceFn = func(context.Context, string, *cvelistArchiveAsset, int, service.ProgressReporter) (cvelistComponentSource, *cvelistArchiveAsset, error) {
+	handler.sourceFn = func(context.Context, string, *cvelistArchiveAsset, int, service.ProgressReporter, cvelistGitHubAccess) (cvelistComponentSource, *cvelistArchiveAsset, error) {
 		return cvelistTestSource{fn: func(ctx context.Context, id string) (*cvelistSnapshot, error) {
 			calls[id]++
 			if interrupt && id == "CVE-2099-10002" {

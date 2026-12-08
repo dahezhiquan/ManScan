@@ -3155,7 +3155,8 @@ curl -X POST 'http://127.0.0.1:8686/api/v1/scheduled-jobs' \
 
 - `job_type`：`cvelist_components.sync`。建议计划 `0 3 * * *`，时区 `Asia/Shanghai`；`timeout_seconds: 0` 表示不限制整轮执行时间。每轮从官方 Release 全量 ZIP 读取本地情报库需要的 CVE，不再逐个请求 raw JSON；耗时取决于压缩包下载、ZIP 解析和数据库写入。
 - 范围：遍历情报主表中合法的 `CVE-YYYY-NNNN...` 编号，按编号去重；任一同编号记录的状态经去除首尾空白、忽略大小写后为 `rejected`，则排除整个编号。不按风险等级、POC、KEV 或模板筛选。CT/AVD 编号不通过描述猜测关联 CVE。
-- 来源：请求 `https://api.github.com/repos/CVEProject/cvelistV5/releases/latest`，选择唯一的 `YYYY-MM-DD_all_CVEs_at_midnight.zip` 或 `.zip.zip` 全量资产；先通过资产 API 下载，失败后尝试该 Release 的官方浏览器下载链接。兼容直接包含 CVE JSON 的 ZIP 和单层嵌套 ZIP，不下载增量包，也不逐条回退 raw JSON。仅解析 CNA，JSON 支持格式 5.0、5.1、5.1.0、5.1.1、5.2、5.2.0。公共请求不发送凭据；`api_key_id` 应省略或为 null，不使用 `GITHUB_TOKEN`。
+- 来源：请求 `https://api.github.com/repos/CVEProject/cvelistV5/releases/latest`，选择唯一的 `YYYY-MM-DD_all_CVEs_at_midnight.zip` 或 `.zip.zip` 全量资产；先通过资产 API 下载，失败后尝试该 Release 的官方浏览器下载链接。兼容直接包含 CVE JSON 的 ZIP 和单层嵌套 ZIP，不下载增量包，也不逐条回退 raw JSON。仅解析 CNA，JSON 支持格式 5.0、5.1、5.1.0、5.1.1、5.2、5.2.0。凭据通过任务顶层 `api_key_id`（可选 integer）关联已有 GitHub API Key；省略或为 null 时匿名访问，不使用 `GITHUB_TOKEN`，也不自动选择其他任务的 Key。关联 Key 的平台地址须为 HTTPS `github.com`、`www.github.com` 或 `api.github.com`（默认端口或 443）。仅向 GitHub API 发送 Bearer 凭据，浏览器下载链接和所有下载重定向不携带凭据；元数据请求不跟随重定向。配置不存在、平台错误、解密失败或 Key 为空时本次执行失败，不静默回退匿名。
+- Key 限流：配置 `api_key_id` 后，每次元数据及资产 API 请求（含重试）同时遵守 `requests_per_second` 和该 Key 的共享 `rate_limit_per_minute`；与同进程其他任务共用额度。等待支持取消并上报进度；浏览器链接下载只受任务请求速率限制，本地 ZIP 处理不消耗 API Key 额度。
 - 数据时效：全量资产是该日期 UTC 午夜快照，即使挂在较新的小时 Release 下，也不包含该日所有小时增量。包内未收录的新 CVE 记为失败并保留原组件，下轮全量包补齐后重试。
 - `config_json` 为 JSON 字符串；可用 `{}`，也可配置下表参数。未知参数或越界配置返回 `40001`。
 
@@ -3178,12 +3179,13 @@ curl -X POST 'http://127.0.0.1:8686/api/v1/scheduled-jobs' \
 - 并发：同一进程的处理器互斥；MySQL 同一数据库使用连接级命名锁，防止不同任务 ID/不同服务实例同时执行组件同步。单 CVE 提交时再次锁定主表记录并检查 rejected。任务占用一条专用数据库连接，连接池须允许其他请求使用连接。
 - 结果：完成后保存 `data/tmp/cvelist_components/run-<执行ID>.json`，包含计数和失败编号/原因，可从执行记录产出下载。统计处理次数、新增、删除、无变化、rejected、空产品、无明确影响、无效编号和失败数；重试会计入处理次数。分页期间总量未知，`progress_total=0`，通过阶段说明查看进度。有失败时执行状态为 failed，成功 CVE 不回滚；错误通过任务执行记录返回，不增加 HTTP 错误码。
 - SQL：已有库先执行 `docs/SQL/alter_manscan_vulnerability_intelligence_components_cvelist.sql`；新库使用更新后的组件、漏洞主表建表 SQL。升级后可通过下述 API 创建任务，或在服务启动前执行 `docs/SQL/insert_manscan_scheduled_job_cvelist_components.sql`。SQL 不由服务自动执行。
-- 创建请求：`POST /api/v1/scheduled-jobs`，需要管理员登录。响应为统一 `{code,message,data}`，`data` 为任务对象；立即触发仍使用 `POST /api/v1/scheduled-jobs/:id/trigger`，返回 HTTP 202 和 `data.run`。沿用定时任务错误码 `40001/40101/40301/40401/50001`，含义见本节通用接口。
+- 创建请求：`POST /api/v1/scheduled-jobs`，需要管理员登录。下面 `api_key_id: 12` 为示例，请替换为已配置的 GitHub Key ID；已有任务可通过 `PUT /api/v1/scheduled-jobs/:id` 更新该关联。响应为统一 `{code,message,data}`，`data` 为任务对象；立即触发仍使用 `POST /api/v1/scheduled-jobs/:id/trigger`，返回 HTTP 202 和 `data.run`。沿用定时任务错误码 `40001/40101/40301/40401/50001`，含义见本节通用接口。
 
 ```json
 {
   "name": "CVE受影响产品版本同步",
   "job_type": "cvelist_components.sync",
+  "api_key_id": 12,
   "cron_expr": "0 3 * * *",
   "timezone": "Asia/Shanghai",
   "enabled": true,

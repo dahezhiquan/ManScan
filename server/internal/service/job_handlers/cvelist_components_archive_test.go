@@ -322,9 +322,9 @@ func TestCVEListZIPCheckpointUpgrade(t *testing.T) {
 	if err := writeCvelistJSON(checkpoint, &cvelistCheckpoint{Version: 1, After: testCvelistID, Failures: map[string]string{}}); err != nil {
 		t.Fatal(err)
 	}
-	h := NewCVEListComponentsHandler(root, repo).(*cvelistComponentsHandler)
+	h := NewCVEListComponentsHandler(root, repo, nil, nil).(*cvelistComponentsHandler)
 	calls := 0
-	h.sourceFn = func(ctx context.Context, name string, previous *cvelistArchiveAsset, rps int, p service.ProgressReporter) (cvelistComponentSource, *cvelistArchiveAsset, error) {
+	h.sourceFn = func(ctx context.Context, name string, previous *cvelistArchiveAsset, rps int, p service.ProgressReporter, _ cvelistGitHubAccess) (cvelistComponentSource, *cvelistArchiveAsset, error) {
 		return cvelistTestSource{fn: func(context.Context, string) (*cvelistSnapshot, error) { calls++; return &cvelistSnapshot{}, nil }}, testCvelistAsset(), nil
 	}
 	if err := h.Execute(context.Background(), entity.ScheduledJob{ID: 1, ConfigJSON: `{}`}, entity.ScheduledJobRun{ID: 1}, nil); err != nil {
@@ -355,9 +355,9 @@ func TestCVEListChangedDownloadRestartsIncompleteCursor(t *testing.T) {
 	if err := writeCvelistJSON(checkpoint, &cvelistCheckpoint{Version: 2, After: testCvelistID, Archive: old, Failures: map[string]string{}}); err != nil {
 		t.Fatal(err)
 	}
-	h := NewCVEListComponentsHandler(root, repository.NewCVEListComponentsRepository(db)).(*cvelistComponentsHandler)
+	h := NewCVEListComponentsHandler(root, repository.NewCVEListComponentsRepository(db), nil, nil).(*cvelistComponentsHandler)
 	calls := 0
-	h.sourceFn = func(context.Context, string, *cvelistArchiveAsset, int, service.ProgressReporter) (cvelistComponentSource, *cvelistArchiveAsset, error) {
+	h.sourceFn = func(context.Context, string, *cvelistArchiveAsset, int, service.ProgressReporter, cvelistGitHubAccess) (cvelistComponentSource, *cvelistArchiveAsset, error) {
 		asset := testCvelistAsset()
 		asset.SHA256 = strings.Repeat("1", 64)
 		return cvelistTestSource{fn: func(context.Context, string) (*cvelistSnapshot, error) { calls++; return &cvelistSnapshot{}, nil }}, asset, nil
@@ -395,7 +395,7 @@ func TestCVEListZIPTaskDownloadsThenUpdatesComponents(t *testing.T) {
 	}
 	root := t.TempDir()
 	repo := repository.NewCVEListComponentsRepository(db)
-	handler := NewCVEListComponentsHandler(root, repo).(*cvelistComponentsHandler)
+	handler := NewCVEListComponentsHandler(root, repo, nil, nil).(*cvelistComponentsHandler)
 	data, asset := cvelistArchiveFixture(t)
 	requests := 0
 	client := &cvelistArchiveClient{httpClient: &http.Client{Transport: cvelistRoundTrip(func(req *http.Request) (*http.Response, error) {
@@ -406,7 +406,7 @@ func TestCVEListZIPTaskDownloadsThenUpdatesComponents(t *testing.T) {
 		}
 		return &http.Response{StatusCode: 200, ContentLength: int64(len(body)), Body: io.NopCloser(bytes.NewReader(body))}, nil
 	})}}
-	handler.sourceFn = func(ctx context.Context, name string, previous *cvelistArchiveAsset, _ int, _ service.ProgressReporter) (cvelistComponentSource, *cvelistArchiveAsset, error) {
+	handler.sourceFn = func(ctx context.Context, name string, previous *cvelistArchiveAsset, _ int, _ service.ProgressReporter, _ cvelistGitHubAccess) (cvelistComponentSource, *cvelistArchiveAsset, error) {
 		return client.prepare(ctx, name, previous)
 	}
 	job := entity.ScheduledJob{ID: 1, ConfigJSON: `{}`}

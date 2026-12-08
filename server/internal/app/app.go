@@ -93,11 +93,11 @@ func Run() error {
 	vulnerabilityIntelligenceService := service.NewVulnerabilityIntelligenceService(vulnerabilityIntelligenceRepository)
 	scheduledJobRepository := repository.NewScheduledJobRepository(db)
 	scheduledJobRunRepository := repository.NewScheduledJobRunRepository(db)
+	apiKeyRateLimiter := service.NewAPIKeyRateLimiter(thirdPartyAPIKeyService)
 	jobHandlerRegistry := service.NewJobHandlerRegistry()
-	if err := jobHandlerRegistry.Register(jobhandlers.NewCVEListComponentsHandler(cfg.RootDir, repository.NewCVEListComponentsRepository(db))); err != nil {
+	if err := jobHandlerRegistry.Register(jobhandlers.NewCVEListComponentsHandler(cfg.RootDir, repository.NewCVEListComponentsRepository(db), thirdPartyAPIKeyService, apiKeyRateLimiter)); err != nil {
 		return fmt.Errorf("注册 CVE 组件同步任务失败: %w", err)
 	}
-	apiKeyRateLimiter := service.NewAPIKeyRateLimiter(thirdPartyAPIKeyService)
 	eipSyncRepository := repository.NewAssetConfigCenterSyncRepository(db)
 	if err := jobHandlerRegistry.Register(jobhandlers.NewEIPSyncHandler(cfg.EIP.PlatformURL, eipSyncRepository, thirdPartyAPIKeyService, apiKeyRateLimiter)); err != nil {
 		return fmt.Errorf("注册 EIP 禁扫同步定时任务处理器失败: %w", err)
