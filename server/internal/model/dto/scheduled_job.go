@@ -98,3 +98,16 @@ type ScheduledJobRunOutput struct {
 	Path     string
 	FileName string
 }
+
+// TriggerScheduledJobRequest 仅覆盖本次手动执行的配置，不修改定时计划。
+type TriggerScheduledJobRequest struct {
+	ConfigJSON *string `json:"config_json" binding:"omitempty,max=16384"`
+}
+
+// ScheduledJobArchive 返回离线 ZIP 的固定文件名及完整性摘要。
+type ScheduledJobArchive struct {
+	FileName string `json:"file_name"`
+	Size     int64  `json:"size"`
+	SHA256   string `json:"sha256"`
+	CVECount int    `json:"cve_count"`
+}

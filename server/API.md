@@ -3072,9 +3072,9 @@ curl -X POST -H 'Authorization: Bearer <access_token>' -H 'Content-Type: applica
 ### 立即触发定时任务
 
 - 请求方法和路径：`POST /api/v1/scheduled-jobs/:id/trigger`
-- 请求参数：无；仅管理员可调用。接口创建或复用执行记录；仅新创建的记录异步执行，不等待任务完成。
-- 响应格式：HTTP 202，`data.run` 为新建或复用的执行记录。新建记录初始状态通常为 `queued`；所有任务无论配置 `forbid` 还是 `allow`，同一任务 ID 已有 `queued`/`running` 时直接返回该执行记录及其当前状态，不新增记录、不再次执行；结束后可手动触发重试。重复请求成功返回表示已复用当前执行，不表示启动了第二次执行。
-- 错误码：`40001` ID 不合法；`40101` 未登录；`40301` 非管理员；`40401` 任务不存在；`50001` 读取、锁定或创建执行记录失败。
+- 请求参数：路径 `id`（正整数，必填）；可不传请求体，沿用任务保存的配置。可选 JSON body 的 `config_json`（string，最长 16384 字节，目前仅 `cvelist_components.sync` 支持）用于完整替换本次执行配置，未指定的配置项采用任务处理器默认值；不会合并或修改已保存的任务配置。请求体上限 32 KiB，拒绝未知字段和多段 JSON。仅管理员可调用。接口创建或复用执行记录；仅新创建的记录异步执行，不等待任务完成。
+- 响应格式：HTTP 202，`data.run` 为新建或复用的执行记录。新建记录初始状态通常为 `queued`；所有任务无论配置 `forbid` 还是 `allow`，同一任务 ID 已有 `queued`/`running` 时直接返回该执行记录及其当前状态，不新增记录、不再次执行；结束后可手动触发重试。重复请求成功返回表示已复用当前执行，不表示启动了第二次执行；传入的本次配置不会改变已经运行的实例。
+- 错误码：`40001` ID、执行配置不合法或该任务不支持本次配置覆盖；`40101` 未登录；`40301` 非管理员；`40401` 任务不存在；`50001` 读取、锁定或创建执行记录失败。
 - 使用示例：`curl -X POST -H 'Authorization: Bearer <access_token>' 'http://127.0.0.1:8686/api/v1/scheduled-jobs/1/trigger'`
 
 ### 查询任务执行记录和进度
@@ -3153,15 +3153,17 @@ curl -X POST 'http://127.0.0.1:8686/api/v1/scheduled-jobs' \
 
 ### 内置任务：CVE 受影响产品和版本同步
 
-- `job_type`：`cvelist_components.sync`。建议计划 `0 3 * * *`，时区 `Asia/Shanghai`；`timeout_seconds: 0` 表示不限制整轮执行时间。每轮从官方 Release 全量 ZIP 读取本地情报库需要的 CVE，不再逐个请求 raw JSON；耗时取决于压缩包下载、ZIP 解析和数据库写入。
+- `job_type`：`cvelist_components.sync`。建议计划 `0 3 * * *`，时区 `Asia/Shanghai`；`timeout_seconds: 0` 表示不限制整轮执行时间。通过 `config_json.source` 选择远程下载或使用已上传的本地 ZIP，默认远程。两种模式均只处理本地情报库需要的 CVE，不新增情报主表记录，也不逐个请求 raw JSON；耗时取决于压缩包传输、ZIP 解析和数据库写入。
 - 范围：遍历情报主表中合法的 `CVE-YYYY-NNNN...` 编号，按编号去重；任一同编号记录的状态经去除首尾空白、忽略大小写后为 `rejected`，则排除整个编号。不按风险等级、POC、KEV 或模板筛选。CT/AVD 编号不通过描述猜测关联 CVE。
-- 来源：请求 `https://api.github.com/repos/CVEProject/cvelistV5/releases/latest`，选择唯一的 `YYYY-MM-DD_all_CVEs_at_midnight.zip` 或 `.zip.zip` 全量资产；先通过资产 API 下载，失败后尝试该 Release 的官方浏览器下载链接。兼容直接包含 CVE JSON 的 ZIP 和单层嵌套 ZIP，不下载增量包，也不逐条回退 raw JSON。仅解析 CNA，JSON 支持格式 5.0、5.1、5.1.0、5.1.1、5.2、5.2.0。凭据通过任务顶层 `api_key_id`（可选 integer）关联已有 GitHub API Key；省略或为 null 时匿名访问，不使用 `GITHUB_TOKEN`，也不自动选择其他任务的 Key。关联 Key 的平台地址须为 HTTPS `github.com`、`www.github.com` 或 `api.github.com`（默认端口或 443）。仅向 GitHub API 发送 Bearer 凭据，浏览器下载链接和所有下载重定向不携带凭据；元数据请求不跟随重定向。配置不存在、平台错误、解密失败或 Key 为空时本次执行失败，不静默回退匿名。
+- 远程来源（`source=remote`）：请求 `https://api.github.com/repos/CVEProject/cvelistV5/releases/latest`，选择唯一的 `YYYY-MM-DD_all_CVEs_at_midnight.zip` 或 `.zip.zip` 全量资产；先通过资产 API 下载，失败后尝试该 Release 的官方浏览器下载链接。兼容直接包含 CVE JSON 的 ZIP 和单层嵌套 ZIP，不下载增量包，也不逐条回退 raw JSON。仅解析 CNA，JSON 支持格式 5.0、5.1、5.1.0、5.1.1、5.2、5.2.0。凭据通过任务顶层 `api_key_id`（可选 integer）关联已有 GitHub API Key；省略或为 null 时匿名访问，不使用 `GITHUB_TOKEN`，也不自动选择其他任务的 Key。关联 Key 的平台地址须为 HTTPS `github.com`、`www.github.com` 或 `api.github.com`（默认端口或 443）。仅向 GitHub API 发送 Bearer 凭据，浏览器下载链接和所有下载重定向不携带凭据；元数据请求不跟随重定向。配置不存在、平台错误、解密失败或 Key 为空时本次执行失败，不静默回退匿名。
 - Key 限流：配置 `api_key_id` 后，每次元数据及资产 API 请求（含重试）同时遵守 `requests_per_second` 和该 Key 的共享 `rate_limit_per_minute`；与同进程其他任务共用额度。等待支持取消并上报进度；浏览器链接下载只受任务请求速率限制，本地 ZIP 处理不消耗 API Key 额度。
+- 本地来源（`source=local`）：先通过 `POST /api/v1/scheduled-jobs/:id/archives` 上传 ZIP，上传成功后按固定文件名 `cvelist.zip` 处理，配置只需 `source=local`，不需要 `archive_id`。仅接受该任务上传的包，不接受服务器路径或 URL。执行时重新计算 SHA-256 并读取 ZIP 索引，完全跳过 GitHub API、下载、API Key 读取及限流等待，即使任务关联的 Key 不可用也不影响本地处理。文件缺失或损坏时报错，不回退联网。上传包支持直接包含 CVE JSON 的 ZIP（含仓库目录前缀）和单层嵌套 ZIP；不验证其来自官方，数据可信度由上传者负责。
 - 数据时效：全量资产是该日期 UTC 午夜快照，即使挂在较新的小时 Release 下，也不包含该日所有小时增量。包内未收录的新 CVE 记为失败并保留原组件，下轮全量包补齐后重试。
 - `config_json` 为 JSON 字符串；可用 `{}`，也可配置下表参数。未知参数或越界配置返回 `40001`。
 
 | 参数 | 类型 | 必填 | 默认值 | 范围与说明 |
 | --- | --- | --- | --- | --- |
+| `source` | string | 否 | `remote` | `remote` 获取官方 Release；`local` 使用上传包 |
 | `batch_size` | integer | 否 | 500 | 1–1000，CVE 游标分页和断点保存批次 |
 | `concurrency` | integer | 否 | 4 | 1–8，单批并行读取和解析 ZIP 条目数 |
 | `requests_per_second` | integer | 否 | 2 | 1–10，仅限制 Release 元数据和 ZIP 下载请求（含重试）；不限制本地 CVE 处理速度。兼容旧配置 |
@@ -3174,8 +3176,8 @@ curl -X POST 'http://127.0.0.1:8686/api/v1/scheduled-jobs' \
 - 下载与校验：元数据请求超时 30 秒，单次 ZIP 下载超时 2 小时；每个下载来源最多尝试 3 次，重试间隔 1/2 秒，进度每 5 秒刷新。ZIP 最大 8 GiB，下载大小必须匹配 Release 元数据；上游提供 `sha256:` digest 时必须一致，同时保存本地 SHA-256。下载完成后原子替换缓存，失败清理临时文件。下载重定向仅允许 HTTPS GitHub 官方资产域名，不访问 JSON 内 URL。
 - 本地读取：不将 CVE JSON 全部解压落盘，直接按编号读取 ZIP 条目；若外层包中只有一个内层 ZIP，则限量解压该 ZIP 到随机临时文件，处理结束后删除。最大 200 万 ZIP 条目，单个 CVE 解压后最大 16 MiB，检查重复编号、不安全路径及读取时的 CRC。缓存最多 8 GiB；嵌套格式需要额外最多 8 GiB 临时空间，更新下载期间旧缓存也会暂时保留。
 - 异常：下载/校验/ZIP 索引失败时不开始本轮写库，保留已提交数据；包内缺失某个 CVE、CRC/JSON 错误、编号不匹配、不支持格式、解析或写库失败时保留该 CVE 原组件并记录失败，继续其他编号。没有逐条 HTTP 补偿；成功解析的空影响结果仍按前述规则清理旧组件。
-- 压缩包校验与替换：每次执行查询最新 Release，并检查已有 ZIP 的大小和实际 SHA-256。与官方摘要一致则直接复用；上游未提供摘要时，仅在资产 ID、Release、文件名、大小一致且本地 SHA-256 与上次成功记录一致时复用。校验不一致、本地包缺失或无法确认一致时才下载新包。使用 `data/tmp/cvelist_components/job-<任务ID>.archive.zip` 固定路径，新包下载完整且大小、摘要校验通过后原子替换旧包，旧文件不再保留。下载失败或新包校验失败时保留旧包并报错，不回退用旧包继续同步。同一任务仅保留一个正式压缩包，下载期间旧包与临时新包短暂共存。
-- 处理断点：`job-<任务ID>.checkpoint.json` 保存版本 2 断点及 Release、资产 ID、文件名、大小和 SHA-256。只有上轮未完成、且本次校验通过的 ZIP SHA-256 与上轮完全一致时才恢复处理游标；压缩包变化、旧版断点或上一轮完成时，重置游标进行全量检查，避免漏掉旧游标之前发生变化的 CVE。失败编号优先重试，唯一键保证重复处理幂等。下载不支持字节级断点续传；强制终止进程遗留的 `.cvelist-download-*` / `.cvelist-inner-*` 临时文件可在确认任务停止后清理。
+- 远程压缩包校验与替换：远程模式每次执行查询最新 Release，并检查已有 ZIP 的大小和实际 SHA-256。与官方摘要一致则直接复用；上游未提供摘要时，仅在资产 ID、Release、文件名、大小一致且本地 SHA-256 与上次成功记录一致时复用。校验不一致、本地包缺失或无法确认一致时才下载新包。使用 `data/tmp/cvelist_components/job-<任务ID>.archive.zip` 固定路径，新包下载完整且大小、摘要校验通过后原子替换旧包，旧文件不再保留。下载失败或新包校验失败时保留旧包并报错，不回退用旧包继续同步。同一任务仅保留一个正式压缩包，下载期间旧包与临时新包短暂共存。
+- 处理断点：`job-<任务ID>.checkpoint.json` 保存版本 2 断点及 Release、资产 ID、文件名、大小和 SHA-256；本地模式增加 `source=local`，文件名为 `cvelist.zip`，Release 和远程资产 ID 不适用。只有上轮未完成、且本次校验通过的 ZIP SHA-256 与上轮完全一致时才恢复处理游标；压缩包变化、旧版断点或上一轮完成时，重置游标进行全量检查，避免漏掉旧游标之前发生变化的 CVE。失败编号优先重试，唯一键保证重复处理幂等。下载不支持字节级断点续传；强制终止进程遗留的 `.cvelist-download-*` / `.cvelist-inner-*` 临时文件可在确认任务停止后清理。
 - 并发：同一进程的处理器互斥；MySQL 同一数据库使用连接级命名锁，防止不同任务 ID/不同服务实例同时执行组件同步。单 CVE 提交时再次锁定主表记录并检查 rejected。任务占用一条专用数据库连接，连接池须允许其他请求使用连接。
 - 结果：完成后保存 `data/tmp/cvelist_components/run-<执行ID>.json`，包含计数和失败编号/原因，可从执行记录产出下载。统计处理次数、新增、删除、无变化、rejected、空产品、无明确影响、无效编号和失败数；重试会计入处理次数。分页期间总量未知，`progress_total=0`，通过阶段说明查看进度。有失败时执行状态为 failed，成功 CVE 不回滚；错误通过任务执行记录返回，不增加 HTTP 错误码。
 - SQL：已有库先执行 `docs/SQL/alter_manscan_vulnerability_intelligence_components_cvelist.sql`；新库使用更新后的组件、漏洞主表建表 SQL。升级后可通过下述 API 创建任务，或在服务启动前执行 `docs/SQL/insert_manscan_scheduled_job_cvelist_components.sql`。SQL 不由服务自动执行。
@@ -3194,6 +3196,40 @@ curl -X POST 'http://127.0.0.1:8686/api/v1/scheduled-jobs' \
   "config_json": "{\"batch_size\":500,\"concurrency\":4,\"requests_per_second\":2}"
 }
 ```
+
+### 上传 CVE 离线 ZIP
+
+- 请求方法和路径：`POST /api/v1/scheduled-jobs/:id/archives`。需要登录且为管理员；仅支持 `cvelist_components.sync` 任务。
+- 请求参数：路径 `id`（integer，必填，正整数）；`multipart/form-data` 的第一个字段必须是 `file`（file，必填），文件名以 `.zip` 结尾，包含 `.zip.zip`。服务端流式接收，单文件最大 8 GiB，请求体最大 8 GiB + 1 MiB；反向代理也需允许对应上传体积和耗时。
+- 校验：上传完成后检查 ZIP 索引、CVE 文件名、重复编号及不安全路径，支持一层嵌套，条目数最多 200 万、内层 ZIP 最大 8 GiB。成功仅表示包结构可读取，不表示所有 CVE JSON 均有效；执行时逐条校验 CRC、16 MiB 解压大小上限、JSON 和影响规则。失败上传清理临时文件，不影响已有包或组件。
+- 响应格式：HTTP 200，统一 `{code,message,data}`；`data.file_name` 固定为 `cvelist.zip`，`size` 为上传字节数，`sha256` 为整个 ZIP 的摘要，`cve_count` 为索引中的 CVE 数量。上传不自动执行、不写组件表。
+- 存储：`data/tmp/cvelist_components/uploads/job-<任务ID>/cvelist.zip`。上传完成并通过校验后原子替换旧包，无额外确认步骤；失败保留旧包，不覆盖远程缓存。运行时固定使用开始处理时的文件快照，避免新上传改变正在执行的内容；结束后清理快照。上传接口和任务执行进程须共享该目录，客户端文件名不用于存储路径。
+- 错误码：`40001` ID、表单、扩展名、大小或 ZIP 结构不合法，或任务不支持上传；`40101` 未登录；`40301` 非管理员；`40401` 任务不存在；`50001` 存储、数据库或其他内部错误。执行阶段本地包不可用等错误写入执行记录，执行状态为 `failed`。
+- 响应示例：
+
+```json
+{"code":0,"message":"success","data":{"file_name":"cvelist.zip","size":123456,"sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","cve_count":100}}
+```
+
+- 上传示例：
+
+```bash
+curl -X POST -H 'Authorization: Bearer <access_token>' \
+  -F 'file=@/path/to/cvelist.zip' \
+  'http://127.0.0.1:8686/api/v1/scheduled-jobs/7/archives'
+```
+
+- 仅本次执行使用已上传的本地 ZIP：
+
+```bash
+curl -X POST -H 'Authorization: Bearer <access_token>' -H 'Content-Type: application/json' \
+  -d '{"config_json":"{\"source\":\"local\",\"batch_size\":500,\"concurrency\":4,\"requests_per_second\":2}"}' \
+  'http://127.0.0.1:8686/api/v1/scheduled-jobs/7/trigger'
+```
+
+- 仅本次执行改用远程下载：触发请求体为 `{"config_json":"{\"source\":\"remote\",\"batch_size\":500,\"concurrency\":4,\"requests_per_second\":2}"}`。不传请求体则使用任务保存的配置。要让后续 Cron 也使用本地包，通过已有 `PUT /api/v1/scheduled-jobs/:id` 保存包含 `source=local` 的 `config_json`（同时按编辑接口要求提交其他字段）。
+- 两种模式均支持 `batch_size`、`concurrency`、`requests_per_second`，省略时分别使用 500、4、2；本地模式不发网络请求，`requests_per_second` 不影响本地处理。
+- 两种模式沿用相同的产品筛选、事务替换、rejected 排除、失败保留和断点规则。切换不同 SHA-256 的包会重置游标重新检查；本地包缺少数据库中的某 CVE 时，该编号记录失败并保留原组件，其他编号继续处理。
 
 ### 内置任务：VulnX 新增漏洞更新
 

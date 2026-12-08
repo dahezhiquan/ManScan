@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +24,8 @@ type ScheduledJobService interface {
 	Stop(ctx context.Context, id int64) (int, error)
 	Delete(ctx context.Context, id int64) error
 	Trigger(ctx context.Context, id int64, triggerType string) (*dto.TriggerScheduledJobResponse, error)
+	UploadArchive(ctx context.Context, id int64, reader io.Reader) (*dto.ScheduledJobArchive, error)
+	TriggerWithConfig(ctx context.Context, id int64, config string) (*dto.TriggerScheduledJobResponse, error)
 	ListRuns(ctx context.Context, id int64, query dto.ListScheduledJobRunsQuery) (*dto.PageResult[dto.ScheduledJobRunItem], error)
 	GetRun(ctx context.Context, id int64) (*dto.ScheduledJobRunItem, error)
 	GetRunOutput(ctx context.Context, id int64) (*dto.ScheduledJobRunOutput, error)
@@ -250,4 +253,37 @@ func toScheduledJobRunItem(item entity.ScheduledJobRun) dto.ScheduledJobRunItem 
 		percent = &value
 	}
 	return dto.ScheduledJobRunItem{ID: item.ID, JobID: item.JobID, TriggerType: item.TriggerType, Status: item.Status, ProgressCurrent: item.ProgressCurrent, ProgressTotal: item.ProgressTotal, ProgressPercent: percent, ProgressPhase: item.ProgressPhase, ProgressMessage: item.ProgressMessage, ProgressUpdatedAt: item.ProgressUpdatedAt, StartedAt: item.StartedAt, FinishedAt: item.FinishedAt, RelatedType: item.RelatedType, RelatedID: item.RelatedID, OutputPath: item.OutputPath, ResultRef: item.ResultRef, ResultSummary: resultSummary, ErrorMessage: item.ErrorMessage, CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt}
+}
+
+// UploadArchive 保存指定任务的离线输入，不触发执行。
+func (s *scheduledJobService) UploadArchive(ctx context.Context, id int64, reader io.Reader) (*dto.ScheduledJobArchive, error) {
+	if id <= 0 {
+		return nil, ErrInvalidScheduledJob
+	}
+	job, err := s.jobs.FindByID(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	handler, err := s.registry.Get(job.JobType)
+	if err != nil {
+		return nil, err
+	}
+	uploader, ok := handler.(JobArchiveUploader)
+	if !ok {
+		return nil, ErrInvalidScheduledJob
+	}
+	return uploader.UploadArchive(ctx, id, reader)
+}
+
+// TriggerWithConfig 使用独立配置快照执行一次，不写回任务定义。
+func (s *scheduledJobService) TriggerWithConfig(ctx context.Context, id int64, config string) (*dto.TriggerScheduledJobResponse, error) {
+	if id <= 0 {
+		return nil, ErrInvalidScheduledJob
+	}
+	run, err := s.scheduler.TriggerWithConfig(ctx, id, config)
+	if err != nil {
+		return nil, err
+	}
+	result := toScheduledJobRunItem(*run)
+	return &dto.TriggerScheduledJobResponse{Run: &result}, nil
 }

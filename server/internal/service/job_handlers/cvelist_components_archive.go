@@ -21,7 +21,7 @@ import (
 	"golang.org/x/time/rate"
 )
 
-const cvelistArchiveMaxBytes int64 = 8 << 30
+const cvelistArchiveMaxBytes int64 = service.ScheduledJobArchiveMaxBytes
 const cvelistRecordMaxBytes = 16 << 20
 
 var cvelistFullAssetPattern = regexp.MustCompile(`^[0-9]{4}-[0-9]{2}-[0-9]{2}_all_CVEs_at_midnight\.zip(\.zip)?$`)
@@ -36,6 +36,7 @@ type cvelistSourceFactory func(context.Context, string, *cvelistArchiveAsset, in
 
 // Archive identity is task checkpoint metadata, not a component-table timestamp.
 type cvelistArchiveAsset struct {
+	Source  string `json:"source,omitempty"`
 	Release string `json:"release"`
 	ID      int64  `json:"id"`
 	Name    string `json:"name"`
@@ -369,6 +370,7 @@ type cvelistZIPSource struct {
 	archive    *zip.ReadCloser
 	entries    map[string]*zip.File
 	nestedPath string
+	localPath  string
 }
 
 func openCvelistZIP(ctx context.Context, filename string) (*cvelistZIPSource, error) {
@@ -492,6 +494,11 @@ func (s *cvelistZIPSource) close() error {
 	if s.archive != nil {
 		err = s.archive.Close()
 		s.archive = nil
+	}
+	if s.localPath != "" {
+		if e := os.Remove(s.localPath); e != nil && !errors.Is(e, os.ErrNotExist) {
+			err = errors.Join(err, e)
+		}
 	}
 	if s.nestedPath != "" {
 		if e := os.Remove(s.nestedPath); e != nil && !errors.Is(e, os.ErrNotExist) {

@@ -1,7 +1,11 @@
 package handler
 
 import (
+	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
+	"path/filepath"
 	"strconv"
 	"strings"
 
@@ -22,6 +26,7 @@ type ScheduledJobHandler interface {
 	Stop(*gin.Context)
 	Delete(*gin.Context)
 	Trigger(*gin.Context)
+	UploadArchive(*gin.Context)
 	ListRuns(*gin.Context)
 	GetRun(*gin.Context)
 	DownloadRunOutput(*gin.Context)
@@ -143,7 +148,26 @@ func (h *scheduledJobHandler) Trigger(c *gin.Context) {
 	if !ok {
 		return
 	}
-	data, err := h.service.Trigger(c.Request.Context(), id, "manual")
+	var request dto.TriggerScheduledJobRequest
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 32<<10)
+	decoder := json.NewDecoder(c.Request.Body)
+	decoder.DisallowUnknownFields()
+	if err := decoder.Decode(&request); err != nil && !errors.Is(err, io.EOF) {
+		response.Fail(c, errcode.InvalidParams, "执行参数必须为 JSON 对象")
+		return
+	}
+	var extra any
+	if err := decoder.Decode(&extra); !errors.Is(err, io.EOF) {
+		response.Fail(c, errcode.InvalidParams, "执行参数只能包含一个 JSON 对象")
+		return
+	}
+	var data *dto.TriggerScheduledJobResponse
+	var err error
+	if request.ConfigJSON == nil {
+		data, err = h.service.Trigger(c.Request.Context(), id, "manual")
+	} else {
+		data, err = h.service.TriggerWithConfig(c.Request.Context(), id, *request.ConfigJSON)
+	}
 	if err != nil {
 		handleScheduledJobError(c, err, "立即触发定时任务失败")
 		return
@@ -232,4 +256,46 @@ func handleScheduledJobError(c *gin.Context, err error, fallback string) {
 		return
 	}
 	response.Fail(c, errcode.InternalServerError, fallback)
+}
+
+// UploadArchive 接收管理员上传的离线 ZIP；仅保存，不自动启动任务。
+func (h *scheduledJobHandler) UploadArchive(c *gin.Context) {
+	if !isAdminRequest(c) {
+		response.Fail(c, errcode.Forbidden, "仅管理员可上传定时任务 ZIP")
+		return
+	}
+	id, ok := parseScheduledJobID(c)
+	if !ok {
+		return
+	}
+	const maxBody = service.ScheduledJobArchiveMaxBytes + (1 << 20)
+	if c.Request.ContentLength > maxBody {
+		response.Fail(c, errcode.InvalidParams, "ZIP 超过 8 GiB")
+		return
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBody)
+	reader, err := c.Request.MultipartReader()
+	if err != nil {
+		response.Fail(c, errcode.InvalidParams, "请使用 multipart/form-data 上传 file 字段")
+		return
+	}
+	part, err := reader.NextPart()
+	if err != nil {
+		response.Fail(c, errcode.InvalidParams, "缺少 ZIP 文件")
+		return
+	}
+	if part.FormName() != "file" || !strings.EqualFold(filepath.Ext(part.FileName()), ".zip") {
+		response.Fail(c, errcode.InvalidParams, "第一个字段必须为 file，文件扩展名须为 .zip")
+		return
+	}
+	data, err := h.service.UploadArchive(c.Request.Context(), id, part)
+	if err != nil {
+		if errors.Is(err, service.ErrInvalidJobArchive) {
+			response.Fail(c, errcode.InvalidParams, service.ErrInvalidJobArchive.Error())
+			return
+		}
+		handleScheduledJobError(c, err, "上传离线 ZIP 失败")
+		return
+	}
+	response.Success(c, data)
 }

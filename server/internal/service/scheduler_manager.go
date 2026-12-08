@@ -39,6 +39,7 @@ type SchedulerManager interface {
 	Remove(jobID int64)
 	StopJob(ctx context.Context, jobID int64) int
 	Trigger(ctx context.Context, jobID int64, triggerType string) (*entity.ScheduledJobRun, error)
+	TriggerWithConfig(ctx context.Context, jobID int64, config string) (*entity.ScheduledJobRun, error)
 }
 
 type schedulerManager struct {
@@ -206,13 +207,40 @@ func (s *schedulerManager) Trigger(ctx context.Context, jobID int64, triggerType
 	return s.trigger(ctx, jobID, triggerType, time.Now())
 }
 
+// TriggerWithConfig 允许支持离线输入的任务使用本次执行配置。
+func (s *schedulerManager) TriggerWithConfig(ctx context.Context, jobID int64, config string) (*entity.ScheduledJobRun, error) {
+	return s.triggerConfigured(ctx, jobID, "manual", time.Now(), &config)
+}
+
 func (s *schedulerManager) trigger(ctx context.Context, jobID int64, triggerType string, firedAt time.Time) (*entity.ScheduledJobRun, error) {
+	return s.triggerConfigured(ctx, jobID, triggerType, firedAt, nil)
+}
+
+func (s *schedulerManager) triggerConfigured(ctx context.Context, jobID int64, triggerType string, firedAt time.Time, config *string) (*entity.ScheduledJobRun, error) {
 	// 创建执行记录与登记取消函数必须原子完成，停止请求才能覆盖刚排队的执行。
 	s.runMu.Lock()
 	defer s.runMu.Unlock()
 	job, err := s.jobs.FindByID(ctx, jobID)
 	if err != nil {
 		return nil, err
+	}
+	if config != nil {
+		if len(*config) == 0 || len(*config) > 16384 || s.registry == nil {
+			return nil, ErrInvalidScheduledJob
+		}
+		handler, err := s.registry.Get(job.JobType)
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := handler.(JobArchiveUploader); !ok {
+			return nil, ErrInvalidScheduledJob
+		}
+		if err := handler.Validate(json.RawMessage(*config)); err != nil {
+			return nil, fmt.Errorf("%w: %v", ErrInvalidScheduledJob, err)
+		}
+		snapshot := *job
+		snapshot.ConfigJSON = *config
+		job = &snapshot
 	}
 	if triggerType == "schedule" && !job.Enabled {
 		return nil, errors.New("定时任务未启用")

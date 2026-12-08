@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
 	"sync"
 
+	"ManScan/server/internal/model/dto"
 	"ManScan/server/internal/model/entity"
 )
 
@@ -74,3 +76,13 @@ func (r *jobHandlerRegistry) Get(jobType string) (JobHandler, error) {
 	}
 	return handler, nil
 }
+
+// JobArchiveUploader 为支持离线执行的任务提供流式上传能力。
+type JobArchiveUploader interface {
+	UploadArchive(context.Context, int64, io.Reader) (*dto.ScheduledJobArchive, error)
+}
+
+// ScheduledJobArchiveMaxBytes 限制上传 ZIP 大小为 8 GiB。
+const ScheduledJobArchiveMaxBytes int64 = 8 << 30
+
+var ErrInvalidJobArchive = errors.New("离线 ZIP 不合法、为空或超过 8 GiB")

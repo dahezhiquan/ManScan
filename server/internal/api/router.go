@@ -110,6 +110,7 @@ func NewRouter(
 		protected.POST("/scheduled-jobs/:id/stop", scheduledJobHandler.Stop)
 		protected.DELETE("/scheduled-jobs/:id", scheduledJobHandler.Delete)
 		protected.POST("/scheduled-jobs/:id/trigger", scheduledJobHandler.Trigger)
+		protected.POST("/scheduled-jobs/:id/archives", scheduledJobHandler.UploadArchive)
 		protected.GET("/scheduled-jobs/:id/runs", scheduledJobHandler.ListRuns)
 		protected.GET("/scheduled-job-runs/:run_id", scheduledJobHandler.GetRun)
 		protected.GET("/scheduled-job-runs/:run_id/output", scheduledJobHandler.DownloadRunOutput)

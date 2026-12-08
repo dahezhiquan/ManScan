@@ -33,9 +33,10 @@ type cvelistComponentsHandler struct {
 }
 
 type cvelistConfig struct {
-	BatchSize         int `json:"batch_size"`
-	Concurrency       int `json:"concurrency"`
-	RequestsPerSecond int `json:"requests_per_second"`
+	Source            string `json:"source"`
+	BatchSize         int    `json:"batch_size"`
+	Concurrency       int    `json:"concurrency"`
+	RequestsPerSecond int    `json:"requests_per_second"`
 }
 
 type cvelistStats struct {
@@ -66,7 +67,7 @@ func NewCVEListComponentsHandler(rootDir string, repo repository.CVEListComponen
 func (h *cvelistComponentsHandler) Type() string { return CVEListComponentsJobType }
 
 func parseCvelistConfig(raw json.RawMessage) (cvelistConfig, error) {
-	cfg := cvelistConfig{BatchSize: 500, Concurrency: 4, RequestsPerSecond: 2}
+	cfg := cvelistConfig{Source: "remote", BatchSize: 500, Concurrency: 4, RequestsPerSecond: 2}
 	if len(raw) == 0 {
 		raw = json.RawMessage(`{}`)
 	}
@@ -81,6 +82,10 @@ func parseCvelistConfig(raw json.RawMessage) (cvelistConfig, error) {
 	if cfg.BatchSize < 1 || cfg.BatchSize > 1000 || cfg.Concurrency < 1 || cfg.Concurrency > 8 || cfg.RequestsPerSecond < 1 || cfg.RequestsPerSecond > 10 {
 		return cfg, errors.New("batch_size 范围 1-1000，concurrency 范围 1-8，requests_per_second 范围 1-10")
 	}
+	if cfg.Source != "remote" && cfg.Source != "local" {
+		return cfg, errors.New("source 必须为 remote 或 local")
+	}
+
 	return cfg, nil
 }
 
@@ -142,9 +147,13 @@ func (h *cvelistComponentsHandler) githubAccess(ctx context.Context, id *int64) 
 }
 
 func (h *cvelistComponentsHandler) executeLocked(ctx context.Context, repo repository.CVEListComponentsRepository, job entity.ScheduledJob, run entity.ScheduledJobRun, cfg cvelistConfig, progress service.ProgressReporter) (resultErr error) {
-	access, err := h.githubAccess(ctx, job.APIKeyID)
-	if err != nil {
-		return err
+	var access cvelistGitHubAccess
+	var err error
+	if cfg.Source == "remote" {
+		access, err = h.githubAccess(ctx, job.APIKeyID)
+		if err != nil {
+			return err
+		}
 	}
 	dir := filepath.Join(h.rootDir, "data", "tmp", "cvelist_components")
 	if err := os.MkdirAll(dir, 0o750); err != nil {
@@ -156,7 +165,13 @@ func (h *cvelistComponentsHandler) executeLocked(ctx context.Context, repo repos
 		return err
 	}
 	archivePath := filepath.Join(dir, fmt.Sprintf("job-%d.archive.zip", job.ID))
-	source, asset, err := h.sourceFn(ctx, archivePath, state.Archive, cfg.RequestsPerSecond, progress, access)
+	var source cvelistComponentSource
+	var asset *cvelistArchiveAsset
+	if cfg.Source == "local" {
+		source, asset, err = h.prepareLocalArchive(ctx, job.ID, progress)
+	} else {
+		source, asset, err = h.sourceFn(ctx, archivePath, state.Archive, cfg.RequestsPerSecond, progress, access)
+	}
 	if err != nil {
 		return err
 	}
