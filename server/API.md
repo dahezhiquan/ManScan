@@ -3165,7 +3165,7 @@ curl -X POST 'http://127.0.0.1:8686/api/v1/scheduled-jobs' \
 | --- | --- | --- | --- | --- |
 | `source` | string | 否 | `remote` | `remote` 获取官方 Release；`local` 使用上传包 |
 | `batch_size` | integer | 否 | 500 | 1–1000，CVE 游标分页和断点保存批次 |
-| `concurrency` | integer | 否 | 4 | 1–8，单批并行读取和解析 ZIP 条目数 |
+| `concurrency` | integer | 否 | 4 | 正整数，取消业务上限，需在服务端 Go int 可表示范围内；单批并行读取和解析 ZIP 条目数。实际并发及结果缓冲按 `min(concurrency, 本批有效待处理条目数)` 分配，例如 `batch_size=500`、`concurrency=5000` 时最多并行 500 个条目；不控制数据库写入并发。本地和远程模式均适用 |
 | `requests_per_second` | integer | 否 | 2 | 1–10，仅限制 Release 元数据和 ZIP 下载请求（含重试）；不限制本地 CVE 处理速度。兼容旧配置 |
 
 - 产品筛选：`product` 缺失、null、空串、纯空白，或去除首尾空白后忽略大小写等于 `n/a`、`unknown` 时直接丢弃，不以 `packageName` 替代。上述条目统一计入 `empty_products`；成功重新同步对应 CVE 时，已有 `source=cvelist` 占位产品会按快照替换规则清理，其他来源不变。仅保留版本规则明确声明 `affected`（包括 changes 切换到 affected），或有效 `defaultStatus=affected` 的产品；仅 unknown/unaffected 或没有影响规则的产品不入库。明确受影响是 CNA 声明，不表示已经通过扫描验证。版本状态只针对对应范围；产品条目并不表示所有版本均受影响。

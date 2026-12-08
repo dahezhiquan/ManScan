@@ -81,8 +81,8 @@ func parseCvelistConfig(raw json.RawMessage) (cvelistConfig, error) {
 	if err := decoder.Decode(&cfg); err != nil {
 		return cfg, fmt.Errorf("解析 cvelist 配置失败: %w", err)
 	}
-	if cfg.BatchSize < 1 || cfg.BatchSize > 1000 || cfg.Concurrency < 1 || cfg.Concurrency > 8 || cfg.RequestsPerSecond < 1 || cfg.RequestsPerSecond > 10 {
-		return cfg, errors.New("batch_size 范围 1-1000，concurrency 范围 1-8，requests_per_second 范围 1-10")
+	if cfg.BatchSize < 1 || cfg.BatchSize > 1000 || cfg.Concurrency < 1 || cfg.RequestsPerSecond < 1 || cfg.RequestsPerSecond > 10 {
+		return cfg, errors.New("batch_size 范围 1-1000，concurrency 必须为正整数，requests_per_second 范围 1-10")
 	}
 	if cfg.Source != "remote" && cfg.Source != "local" {
 		return cfg, errors.New("source 必须为 remote 或 local")
@@ -319,9 +319,11 @@ func (h *cvelistComponentsHandler) processBatch(ctx context.Context, repo reposi
 	}
 	close(work)
 	fetchCtx, cancel := context.WithCancel(ctx)
-	results := make(chan result, concurrency)
+	// Allocate workers and buffers only for entries actually queued in this batch.
+	workerCount := min(concurrency, queued)
+	results := make(chan result, workerCount)
 	var workers sync.WaitGroup
-	for n := 0; n < min(concurrency, queued); n++ {
+	for n := 0; n < workerCount; n++ {
 		workers.Add(1)
 		go func() {
 			defer workers.Done()

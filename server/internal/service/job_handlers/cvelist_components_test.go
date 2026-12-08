@@ -233,7 +233,7 @@ func TestCVEListTaskResumeAndRejectedFiltering(t *testing.T) {
 			return parseCvelistComponents(id, cvelistTestRecord(id, `[{"product":"Example","versions":[{"version":"1","status":"affected"}]}]`))
 		}}, testCvelistAsset(), nil
 	}
-	job := entity.ScheduledJob{ID: 1, ConfigJSON: `{"batch_size":1,"requests_per_second":10}`}
+	job := entity.ScheduledJob{ID: 1, ConfigJSON: `{"batch_size":1,"concurrency":5000,"requests_per_second":10}`}
 	if err := handler.Execute(ctx, job, entity.ScheduledJobRun{ID: 1}, nil); err == nil {
 		t.Fatal("wanted partial failure")
 	}
@@ -262,9 +262,19 @@ func TestCVEListTaskResumeAndRejectedFiltering(t *testing.T) {
 }
 
 func TestCVEListConfigValidation(t *testing.T) {
-	for _, raw := range []string{`null`, `[]`, `{"concurrency":0}`, `{"requests_per_second":100}`, `{"batch_size":1001}`, `{"url":"https://example.test"}`, `{} {}`} {
+	for _, raw := range []string{`null`, `[]`, `{"concurrency":0}`, `{"concurrency":-1}`, `{"concurrency":1.5}`, `{"concurrency":"5000"}`, `{"concurrency":9223372036854775808}`, `{"requests_per_second":100}`, `{"batch_size":1001}`, `{"url":"https://example.test"}`, `{} {}`} {
 		if _, err := parseCvelistConfig(json.RawMessage(raw)); err == nil {
 			t.Fatalf("accepted %s", raw)
+		}
+	}
+	for _, concurrency := range []int{9, 5000, 2147483647} {
+		raw, err := json.Marshal(map[string]int{"concurrency": concurrency})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := parseCvelistConfig(raw)
+		if err != nil || cfg.Concurrency != concurrency {
+			t.Fatalf("concurrency=%d config=%+v err=%v", concurrency, cfg, err)
 		}
 	}
 }
