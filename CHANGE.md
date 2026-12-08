@@ -1,3 +1,12 @@
+## 2026-12-08 11:31 修复 SMB2 异常响应导致扫描子进程崩溃
+
+- 变动目录：新增 `server/third_party/goimpacket/` 本地依赖副本；同时修改根目录 `go.mod`。
+- `server/third_party/goimpacket/`：从已使用版本 `v0.0.0-20260422121140-7085336a0415` 的 Go 模块缓存复制 `pkg/`、`internal/` 非测试源码、必需嵌入资源、模块文件和许可证，不升级依赖。文件清单及原始校验值见 `SOURCE_FILES.sha256`；除下述补丁文件外，复制文件保持原样。
+- `server/third_party/goimpacket/pkg/third_party/smb2/conn.go`：在解析会话字段和复合响应偏移前验证完整 SMB2 响应，包括解密后的报文；拒绝空/短报文、错误头部、无效偏移及不完整尾部。异常连接关闭，所有等待请求收到错误，避免接收协程切片越界使扫描子进程以状态码 2 退出。
+- `server/third_party/goimpacket/pkg/third_party/smb2/conn_bounds_test.go`：新增基于内存连接的回归测试，覆盖握手、会话、加密响应中的异常报文、正常单报文/复合报文，以及公开拨号入口返回错误，测试不访问真实资产。
+- `server/third_party/goimpacket/README.manscan.md`、`SOURCE_FILES.sha256`：记录来源、补丁范围、定向验证命令、文件基线及后续升级维护要求。
+- 根目录 `go.mod`：增加本地 `replace`，保证常规扫描器构建使用修复版本。部署须重新构建并替换扫描子程序；不修改前端或模板项目。
+
 ## 2026-12-03 18:32 端口发现替换裸 IP 并接入 UDP 后续扫描
 
 - 变动目录：`internal/runner/`、`pkg/core/`、`pkg/input/provider/list/`、`pkg/protocols/common/automaticscan/`、`pkg/protocols/common/contextargs/`、`pkg/protocols/javascript/`、`pkg/protocols/utils/`、`pkg/templates/`；同时调整 `server/internal/service/` 和 `server/API.md`。

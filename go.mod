@@ -521,3 +521,6 @@ replace github.com/projectdiscovery/fastdialer => github.com/projectdiscovery/fa
 
 // Task-scoped naabu probe accounting; see server/third_party/naabu/MANSCAN.md.
 replace github.com/projectdiscovery/naabu/v2 => ./server/third_party/naabu
+
+// Keep the SMB2 receive bounds checks in every scanner build.
+replace github.com/Mzack9999/goimpacket => ./server/third_party/goimpacket
