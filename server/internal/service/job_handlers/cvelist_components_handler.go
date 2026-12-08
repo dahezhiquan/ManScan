@@ -358,55 +358,59 @@ func (h *cvelistComponentsHandler) processBatch(ctx context.Context, repo reposi
 	defer ticker.Stop()
 	completed := 0
 	pending := make([]cvelistSyncResult, 0, min(writeBatchSize, queued))
-	flush := func() error {
-		if len(pending) == 0 {
-			return nil
+	var commit func([]cvelistSyncResult, int) error
+	commit = func(items []cvelistSyncResult, parentSize int) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		message := fmt.Sprintf("正在批量提交 %d 个 CVE；本批已处理 %d/%d", len(items), completed, queued)
+		if parentSize > 0 {
+			message = fmt.Sprintf("批量写入失败，正在二分重试：上一组 %d 个，本组 %d 个 CVE；本批已处理 %d/%d", parentSize, len(items), completed, queued)
 		}
 		var committed []cvelistSyncResult
-		err := runCvelistOperation(ctx, progress, state, "writing", fmt.Sprintf("正在批量提交 %d 个 CVE；本批已处理 %d/%d", len(pending), completed, queued), func(ctx context.Context) error {
+		err := runCvelistOperation(ctx, progress, state, "writing", message, func(ctx context.Context) error {
 			var err error
-			committed, err = syncCvelistBatch(ctx, repo, pending)
+			committed, err = syncCvelistBatch(ctx, repo, items)
 			return err
 		})
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
 			}
-			// A bad CVE must not prevent valid neighbours from being committed.
-			// Reporter failures abort rather than being treated as data failures.
+			// Only split failed transactions; successful siblings stay committed.
+			// Cancellation and reporter failures must not trigger data retries.
 			var progressErr *cvelistProgressError
 			if errors.As(err, &progressErr) {
 				return err
 			}
-			for _, item := range pending {
-				var single []cvelistSyncResult
-				err := runCvelistOperation(ctx, progress, state, "writing", "批量写入失败，正在逐条隔离重试", func(ctx context.Context) error {
-					var err error
-					single, err = syncCvelistBatch(ctx, repo, []cvelistSyncResult{item})
-					return err
-				})
-				if ctx.Err() != nil {
-					return ctx.Err()
-				}
-				if errors.As(err, &progressErr) {
+			if len(items) > 1 {
+				mid := len(items) / 2
+				if err := commit(items[:mid], len(items)); err != nil {
 					return err
 				}
-				if err != nil {
-					item.err = err
-				} else {
-					item = single[0]
-				}
-				recordCvelistResult(state, item)
-				completed++
+				return commit(items[mid:], len(items))
 			}
+			item := items[0]
+			item.err = err
+			recordCvelistResult(state, item)
+			completed++
 		} else {
 			for _, item := range committed {
 				recordCvelistResult(state, item)
 				completed++
 			}
 		}
-		pending = pending[:0]
 		return reportCvelistProgress(ctx, progress, state, "syncing")
+	}
+	flush := func() error {
+		if len(pending) == 0 {
+			return nil
+		}
+		if err := commit(pending, 0); err != nil {
+			return err
+		}
+		pending = pending[:0]
+		return nil
 	}
 	for {
 		select {
