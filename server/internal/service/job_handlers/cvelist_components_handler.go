@@ -51,12 +51,14 @@ type cvelistStats struct {
 }
 
 type cvelistCheckpoint struct {
-	Archive  *cvelistArchiveAsset `json:"archive,omitempty"`
-	Complete bool                 `json:"complete"`
-	Version  int                  `json:"version"`
-	After    string               `json:"after"`
-	Failures map[string]string    `json:"failures"`
-	Stats    cvelistStats         `json:"stats"`
+	ProgressCurrent int64                `json:"progress_current"`
+	ProgressTotal   int64                `json:"progress_total"`
+	Archive         *cvelistArchiveAsset `json:"archive,omitempty"`
+	Complete        bool                 `json:"complete"`
+	Version         int                  `json:"version"`
+	After           string               `json:"after"`
+	Failures        map[string]string    `json:"failures"`
+	Stats           cvelistStats         `json:"stats"`
 }
 
 // NewCVEListComponentsHandler 创建可恢复的全量 CVE 组件同步任务。
@@ -186,12 +188,41 @@ func (h *cvelistComponentsHandler) executeLocked(ctx context.Context, repo repos
 	}
 	state.Version = 2
 	state.Archive = asset
+	if err := reportProgress(ctx, progress, 0, 0, "counting", "正在统计待同步 CVE 总数"); err != nil {
+		return err
+	}
+	total, remaining, err := repo.CountIDs(ctx, state.After)
+	if err != nil {
+		return fmt.Errorf("统计 CVE 同步总数失败: %w", err)
+	}
+	state.ProgressTotal = total
+	state.ProgressCurrent = total - remaining
+	retryIDs := make([]string, 0, len(state.Failures))
+	for id := range state.Failures {
+		if !cvelistIDPattern.MatchString(id) {
+			delete(state.Failures, id)
+			continue
+		}
+		records, err := repo.LockRecords(ctx, id)
+		if err != nil {
+			return err
+		}
+		if !cvelistEligible(records) {
+			delete(state.Failures, id)
+			continue
+		}
+		// Retried IDs before the cursor are pending again, not completed work.
+		if id <= state.After {
+			state.ProgressCurrent--
+		}
+		retryIDs = append(retryIDs, id)
+	}
+	state.ProgressCurrent = max(0, state.ProgressCurrent)
 	if err := writeCvelistJSON(checkpointPath, state); err != nil {
 		return err
 	}
-	retryIDs := make([]string, 0, len(state.Failures))
-	for id := range state.Failures {
-		retryIDs = append(retryIDs, id)
+	if err := reportCvelistProgress(ctx, progress, state, "syncing"); err != nil {
+		return err
 	}
 	sort.Strings(retryIDs)
 	retried := make(map[string]bool, len(retryIDs))
@@ -218,7 +249,7 @@ func (h *cvelistComponentsHandler) executeLocked(ctx context.Context, repo repos
 			break
 		}
 		pending := ids
-		if newCycle {
+		if len(retried) > 0 {
 			pending = make([]string, 0, len(ids))
 			for _, id := range ids {
 				if !retried[id] {
@@ -235,6 +266,8 @@ func (h *cvelistComponentsHandler) executeLocked(ctx context.Context, repo repos
 		}
 	}
 	state.Complete = true
+	// Concurrent record updates can change eligibility after the initial count.
+	state.ProgressTotal = state.ProgressCurrent
 	if err := writeCvelistJSON(checkpointPath, state); err != nil {
 		return err
 	}
@@ -268,6 +301,7 @@ func (h *cvelistComponentsHandler) processBatch(ctx context.Context, repo reposi
 	for _, id := range ids {
 		if !cvelistIDPattern.MatchString(id) {
 			state.Stats.InvalidIDs++
+			state.ProgressCurrent++
 			delete(state.Failures, id)
 			continue
 		}
@@ -276,6 +310,7 @@ func (h *cvelistComponentsHandler) processBatch(ctx context.Context, repo reposi
 			return err
 		}
 		if !cvelistEligible(records) {
+			state.ProgressCurrent++
 			delete(state.Failures, id)
 			continue
 		}
@@ -314,7 +349,7 @@ func (h *cvelistComponentsHandler) processBatch(ctx context.Context, repo reposi
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-ticker.C:
-			if err := reportProgress(ctx, progress, int64(state.Stats.Processed), 0, "fetching", fmt.Sprintf("本批已处理 %d/%d 个 CVE ZIP 条目", completed, queued)); err != nil {
+			if err := reportProgress(ctx, progress, state.ProgressCurrent, max(state.ProgressCurrent, state.ProgressTotal), "fetching", fmt.Sprintf("%s；本批已处理 %d/%d 个 CVE ZIP 条目", cvelistProgressSummary(state), completed, queued)); err != nil {
 				return err
 			}
 		case result, ok := <-results:
@@ -343,6 +378,7 @@ func (h *cvelistComponentsHandler) processBatch(ctx context.Context, repo reposi
 				}
 			}
 			state.Stats.Processed++
+			state.ProgressCurrent++
 			if result.err != nil {
 				state.Failures[result.id] = result.err.Error()
 			} else {
@@ -416,8 +452,16 @@ func syncCvelistSnapshot(ctx context.Context, repo repository.CVEListComponentsR
 
 func reportCvelistProgress(ctx context.Context, progress service.ProgressReporter, state *cvelistCheckpoint, phase string) error {
 	s := state.Stats
-	return reportProgress(ctx, progress, int64(s.Processed), 0, phase,
-		fmt.Sprintf("已处理 %d，新增组件 %d，删除 %d，未变化 %d，rejected %d，空产品 %d，无明确影响 %d，无效编号 %d，失败 %d", s.Processed, s.Created, s.Deleted, s.Unchanged, s.Rejected, s.EmptyProducts, s.NotAffected, s.InvalidIDs, len(state.Failures)))
+	return reportProgress(ctx, progress, state.ProgressCurrent, max(state.ProgressCurrent, state.ProgressTotal), phase,
+		fmt.Sprintf("%s；累计处理次数 %d，新增组件 %d，删除 %d，未变化 %d，rejected %d，空产品 %d，无明确影响 %d，无效编号 %d，失败 %d", cvelistProgressSummary(state), s.Processed, s.Created, s.Deleted, s.Unchanged, s.Rejected, s.EmptyProducts, s.NotAffected, s.InvalidIDs, len(state.Failures)))
+}
+
+func cvelistProgressSummary(state *cvelistCheckpoint) string {
+	total := max(state.ProgressCurrent, state.ProgressTotal)
+	if total == 0 {
+		return "总体已处理 0/0 个 CVE（无待处理记录）"
+	}
+	return fmt.Sprintf("总体已处理 %d/%d 个 CVE（%.1f%%）", state.ProgressCurrent, total, float64(state.ProgressCurrent)*100/float64(total))
 }
 
 func readCvelistCheckpoint(path string) (*cvelistCheckpoint, error) {

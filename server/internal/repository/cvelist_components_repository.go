@@ -16,6 +16,7 @@ type CVEListComponentsRepository interface {
 	WithSyncLock(context.Context, func(CVEListComponentsRepository) error) error
 	WithTransaction(context.Context, func(CVEListComponentsRepository) error) error
 	ListIDs(context.Context, string, int) ([]string, error)
+	CountIDs(context.Context, string) (int64, int64, error)
 	LockRecords(context.Context, string) ([]entity.VulnerabilityIntelligenceRecord, error)
 	ListComponents(context.Context, string) ([]entity.VulnerabilityIntelligenceComponent, error)
 	CreateComponents(context.Context, []entity.VulnerabilityIntelligenceComponent) error
@@ -67,13 +68,26 @@ func (r *cveListComponentsRepository) WithTransaction(ctx context.Context, fn fu
 
 func (r *cveListComponentsRepository) ListIDs(ctx context.Context, after string, limit int) ([]string, error) {
 	var ids []string
-	err := r.db.WithContext(ctx).Model(&entity.VulnerabilityIntelligenceRecord{}).
+	err := r.eligibleIDs(ctx, after).
+		Order("vulnerability_id ASC").Limit(limit).Pluck("vulnerability_id", &ids).Error
+	return ids, err
+}
+
+func (r *cveListComponentsRepository) eligibleIDs(ctx context.Context, after string) *gorm.DB {
+	return r.db.WithContext(ctx).Model(&entity.VulnerabilityIntelligenceRecord{}).
 		Select("vulnerability_id").
 		Where("vulnerability_id LIKE ? AND vulnerability_id > ?", "CVE-%", after).
 		Group("vulnerability_id").
-		Having("SUM(CASE WHEN LOWER(TRIM(vuln_status)) = ? THEN 1 ELSE 0 END) = 0", "rejected").
-		Order("vulnerability_id ASC").Limit(limit).Pluck("vulnerability_id", &ids).Error
-	return ids, err
+		Having("SUM(CASE WHEN LOWER(TRIM(vuln_status)) = ? THEN 1 ELSE 0 END) = 0", "rejected")
+}
+
+// CountIDs 使用与分页一致的去重和过滤条件，统计总量及游标后的剩余量。
+func (r *cveListComponentsRepository) CountIDs(ctx context.Context, after string) (int64, int64, error) {
+	var counts struct{ Total, Remaining int64 }
+	err := r.db.WithContext(ctx).Table("(?) AS eligible_cves", r.eligibleIDs(ctx, "")).
+		Select("COUNT(*) AS total, COALESCE(SUM(CASE WHEN vulnerability_id > ? THEN 1 ELSE 0 END), 0) AS remaining", after).
+		Scan(&counts).Error
+	return counts.Total, counts.Remaining, err
 }
 
 func (r *cveListComponentsRepository) LockRecords(ctx context.Context, id string) ([]entity.VulnerabilityIntelligenceRecord, error) {
