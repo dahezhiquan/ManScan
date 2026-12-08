@@ -3168,7 +3168,7 @@ curl -X POST 'http://127.0.0.1:8686/api/v1/scheduled-jobs' \
 | `concurrency` | integer | 否 | 4 | 1–8，单批并行读取和解析 ZIP 条目数 |
 | `requests_per_second` | integer | 否 | 2 | 1–10，仅限制 Release 元数据和 ZIP 下载请求（含重试）；不限制本地 CVE 处理速度。兼容旧配置 |
 
-- 产品筛选：`product` 缺失、null、空串或纯空白时直接丢弃，不以 `packageName` 替代。仅保留版本规则明确声明 `affected`（包括 changes 切换到 affected），或有效 `defaultStatus=affected` 的产品；仅 unknown/unaffected 或没有影响规则的产品不入库。明确受影响是 CNA 声明，不表示已经通过扫描验证。版本状态只针对对应范围；产品条目并不表示所有版本均受影响。
+- 产品筛选：`product` 缺失、null、空串、纯空白，或去除首尾空白后忽略大小写等于 `n/a`、`unknown` 时直接丢弃，不以 `packageName` 替代。上述条目统一计入 `empty_products`；成功重新同步对应 CVE 时，已有 `source=cvelist` 占位产品会按快照替换规则清理，其他来源不变。仅保留版本规则明确声明 `affected`（包括 changes 切换到 affected），或有效 `defaultStatus=affected` 的产品；仅 unknown/unaffected 或没有影响规则的产品不入库。明确受影响是 CNA 声明，不表示已经通过扫描验证。版本状态只针对对应范围；产品条目并不表示所有版本均受影响。
 - 版本保存：保留整个 `versions`，包含 `version/status/versionType/lessThan/lessThanOrEqual/changes` 和不受影响例外。`default_status` 缺失时为 null，不默认 unaffected。格式错误、两个范围上限、缺少范围比较类型、重复 changes 点等使该 CVE 整体失败；semver 另检查倒置/空范围和切换点顺序。其他生态保持原规则，不做字符串版本比较。本任务不执行资产版本匹配。
 - `affected_raw` 是 `{ "affected": <原产品条目>, "configurations": <CNA配置条件，可省略>, "cpeApplicability": <CNA适用条件，可省略> }`；保留平台、模块、包标识等限制。产品名去除首尾空白，厂商和产品最多 2048 字符，超限报错而非截断。字段不包含 `cve_updated_at`、`provider_updated_at`、`synced_at`。
 - 写入：每个 CVE 独立事务，组件 `source=cvelist`；相同 `component_key` 不更新、不重复插入，新 key 插入，旧 key 删除。key 是规范化 JSON 的 SHA-256，版本范围变化会替换行，内部组件 ID 不保证稳定。成功的空结果清理旧 cvelist 行；不修改 VulnX 组件及其类别、行业等字段。组件唯一键为 `(vulnerability_id, source, component_key)`。

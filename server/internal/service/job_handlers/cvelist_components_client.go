@@ -87,6 +87,10 @@ func parseCvelistComponents(id string, body []byte) (*cvelistSnapshot, error) {
 			continue
 		}
 		product := strings.TrimSpace(*item.Product)
+		if strings.EqualFold(product, "n/a") || strings.EqualFold(product, "unknown") {
+			result.EmptyProducts++
+			continue
+		}
 		if utf8.RuneCountInString(product) > 2048 || (item.Vendor != nil && utf8.RuneCountInString(*item.Vendor) > 2048) {
 			return nil, errors.New("CNA 产品或厂商名称超过 2048 字符")
 		}

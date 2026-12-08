@@ -351,3 +351,59 @@ func (s cvelistTestSource) close() error { return nil }
 func testCvelistAsset() *cvelistArchiveAsset {
 	return &cvelistArchiveAsset{ID: 1, Release: "cve_2099-01-01_0000Z", Name: "2099-01-01_all_CVEs_at_midnight.zip", Size: 1, SHA256: strings.Repeat("0", 64)}
 }
+
+func TestCVEListSkipsPlaceholderProducts(t *testing.T) {
+	for _, product := range []string{"n/a", "N/A", " N/a ", "unknown", "UNKNOWN", "\tUnknown\n", "Example Unknown", "n/a-product"} {
+		t.Run(product, func(t *testing.T) {
+			encoded, err := json.Marshal(product)
+			if err != nil {
+				t.Fatal(err)
+			}
+			affected := `[{"product":` + string(encoded) + `,"versions":[{"version":"1","status":"affected"}]},{"product":"Example","defaultStatus":"affected"}]`
+			snapshot, err := parseCvelistComponents(testCvelistID, cvelistTestRecord(testCvelistID, affected))
+			if err != nil {
+				t.Fatal(err)
+			}
+			placeholder := product != "Example Unknown" && product != "n/a-product"
+			if placeholder {
+				if len(snapshot.Components) != 1 || snapshot.Components[0].Product != "Example" || snapshot.EmptyProducts != 1 {
+					t.Fatalf("placeholder not skipped: %+v", snapshot)
+				}
+			} else if len(snapshot.Components) != 2 || snapshot.EmptyProducts != 0 {
+				t.Fatalf("real product filtered: %+v", snapshot)
+			}
+		})
+	}
+}
+
+func TestCVEListSyncRemovesOldPlaceholderProducts(t *testing.T) {
+	db := newCvelistTestDB(t)
+	ctx := context.Background()
+	if err := db.Create(&entity.VulnerabilityIntelligenceRecord{Source: "vulnx", VulnerabilityID: testCvelistID}).Error; err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []entity.VulnerabilityIntelligenceComponent{
+		{VulnerabilityID: testCvelistID, Source: "cvelist", ComponentKey: strings.Repeat("a", 64), Product: "n/a"},
+		{VulnerabilityID: testCvelistID, Source: "cvelist", ComponentKey: strings.Repeat("b", 64), Product: "unknown"},
+		{VulnerabilityID: testCvelistID, Source: "vulnx", ComponentKey: strings.Repeat("c", 64), Product: "Example preserved"},
+	} {
+		if err := db.Create(&item).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	snapshot, err := parseCvelistComponents(testCvelistID, cvelistTestRecord(testCvelistID, `[{"product":"N/A","defaultStatus":"affected"},{"product":"unknown","defaultStatus":"affected"}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	created, deleted, err := syncCvelistSnapshot(ctx, repository.NewCVEListComponentsRepository(db), testCvelistID, snapshot)
+	if err != nil || created != 0 || deleted != 2 {
+		t.Fatalf("created=%d deleted=%d err=%v", created, deleted, err)
+	}
+	var remaining []entity.VulnerabilityIntelligenceComponent
+	if err := db.Where("vulnerability_id = ?", testCvelistID).Find(&remaining).Error; err != nil {
+		t.Fatal(err)
+	}
+	if len(remaining) != 1 || remaining[0].Source != "vulnx" {
+		t.Fatalf("other source modified: %+v", remaining)
+	}
+}
