@@ -44,7 +44,9 @@ func (r *cveListComponentsRepository) WithSyncLock(ctx context.Context, fn func(
 	return r.db.WithContext(ctx).Connection(func(conn *gorm.DB) (err error) {
 		var acquired int
 		const lockName = "CONCAT('manscan:cvelist:', LEFT(SHA2(DATABASE(), 256), 32))"
-		if err = conn.Raw("SELECT GET_LOCK(" + lockName + ", 0)").Scan(&acquired).Error; err != nil {
+		// Keep lock SQL on this connection but isolate its statement: Scan into an int
+		// otherwise leaks into later CreateInBatches nested transactions (>100 rows).
+		if err = conn.Session(&gorm.Session{NewDB: true}).Raw("SELECT GET_LOCK(" + lockName + ", 0)").Scan(&acquired).Error; err != nil {
 			return err
 		}
 		if acquired != 1 {
@@ -54,7 +56,7 @@ func (r *cveListComponentsRepository) WithSyncLock(ctx context.Context, fn func(
 			cleanup, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			var released int
-			releaseErr := conn.WithContext(cleanup).Raw("SELECT RELEASE_LOCK(" + lockName + ")").Scan(&released).Error
+			releaseErr := conn.Session(&gorm.Session{NewDB: true, Context: cleanup}).Raw("SELECT RELEASE_LOCK(" + lockName + ")").Scan(&released).Error
 			if releaseErr != nil {
 				err = errors.Join(err, fmt.Errorf("释放 cvelist 同步锁失败: %w", releaseErr))
 			}
