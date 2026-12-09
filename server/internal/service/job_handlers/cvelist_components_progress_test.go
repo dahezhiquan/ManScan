@@ -20,6 +20,7 @@ func TestCVEListOverallProgress(t *testing.T) {
 		retries   bool
 		empty     bool
 		fail      bool
+		allFail   bool
 		wantStart int64
 		wantFetch int
 	}{
@@ -27,6 +28,8 @@ func TestCVEListOverallProgress(t *testing.T) {
 		{name: "resume", after: "CVE-2099-10002", wantStart: 2, wantFetch: 1},
 		{name: "retry both sides of cursor", after: "CVE-2099-10002", retries: true, wantStart: 1, wantFetch: 2},
 		{name: "failed CVE counts as processed", fail: true, wantFetch: 3},
+		{name: "all CVEs fail", allFail: true, wantFetch: 3},
+		{name: "previous successes do not mask failed retry", after: "CVE-2099-10002", allFail: true, wantStart: 2, wantFetch: 1},
 		{name: "empty", empty: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -53,6 +56,10 @@ func TestCVEListOverallProgress(t *testing.T) {
 				t.Fatal(err)
 			}
 			state := &cvelistCheckpoint{Version: cvelistCheckpointVersion, Archive: testCvelistAsset(), After: tc.after, Failures: map[string]string{}}
+			if tc.after != "" {
+				state.Stats = cvelistStats{Processed: 2, Created: 2}
+				state.runSucceeded = 2
+			}
 			if tc.retries {
 				for _, id := range []string{testCvelistID, "CVE-2099-10003", "CVE-2099-10004", "CVE-2099-99999", "invalid"} {
 					state.Failures[id] = "previous failure"
@@ -68,7 +75,7 @@ func TestCVEListOverallProgress(t *testing.T) {
 			h.sourceFn = func(context.Context, string, *cvelistArchiveAsset, int, service.ProgressReporter, cvelistGitHubAccess) (cvelistComponentSource, *cvelistArchiveAsset, error) {
 				return cvelistTestSource{fn: func(_ context.Context, id string) (*cvelistSnapshot, error) {
 					calls[id]++
-					if tc.fail && id == testCvelistID {
+					if tc.allFail || (tc.fail && id == testCvelistID) {
 						return nil, errors.New("missing ZIP entry")
 					}
 					return &cvelistSnapshot{}, nil
@@ -80,6 +87,7 @@ func TestCVEListOverallProgress(t *testing.T) {
 			}
 			var currents []int64
 			finished := false
+			finalMessage := ""
 			reporter := githubProgressFunc(func(_ context.Context, current, total int64, phase, message string) error {
 				if phase == "counting" {
 					return nil
@@ -92,11 +100,32 @@ func TestCVEListOverallProgress(t *testing.T) {
 				}
 				currents = append(currents, current)
 				finished = phase == "finished"
+				if finished {
+					finalMessage = message
+				}
 				return nil
 			})
 			err := h.Execute(ctx, entity.ScheduledJob{ID: 1, ConfigJSON: `{"batch_size":1,"concurrency":1}`}, entity.ScheduledJobRun{ID: 1}, reporter)
-			if (err != nil) != tc.fail {
+			if (err != nil) != tc.allFail {
 				t.Fatalf("execute: %v", err)
+			}
+			if tc.fail && !strings.Contains(finalMessage, "任务部分成功") {
+				t.Fatalf("missing partial success message: %s", finalMessage)
+			}
+			for _, name := range []string{"job-1.checkpoint.json", "run-1.json"} {
+				result, err := readCvelistCheckpoint(filepath.Join(dir, name))
+				if err != nil {
+					t.Fatal(err)
+				}
+				wantFailures := 0
+				if tc.fail {
+					wantFailures = 1
+				} else if tc.allFail {
+					wantFailures = tc.wantFetch
+				}
+				if len(result.Failures) != wantFailures || !result.Complete {
+					t.Fatalf("%s result=%+v", name, result)
+				}
 			}
 			if !finished || len(currents) == 0 || currents[0] != tc.wantStart || currents[len(currents)-1] != wantTotal {
 				t.Fatalf("progress=%v finished=%v", currents, finished)

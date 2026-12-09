@@ -234,8 +234,8 @@ func TestCVEListTaskResumeAndRejectedFiltering(t *testing.T) {
 		}}, testCvelistAsset(), nil
 	}
 	job := entity.ScheduledJob{ID: 1, ConfigJSON: `{"batch_size":1,"concurrency":5000,"requests_per_second":10}`}
-	if err := handler.Execute(ctx, job, entity.ScheduledJobRun{ID: 1}, nil); err == nil {
-		t.Fatal("wanted partial failure")
+	if err := handler.Execute(ctx, job, entity.ScheduledJobRun{ID: 1}, nil); err != nil {
+		t.Fatalf("partial success must succeed: %v", err)
 	}
 	checkpoint := filepath.Join(root, "data/tmp/cvelist_components/job-1.checkpoint.json")
 	state, err := readCvelistCheckpoint(checkpoint)

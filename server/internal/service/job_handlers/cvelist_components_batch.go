@@ -169,6 +169,7 @@ func recordCvelistResult(state *cvelistCheckpoint, item cvelistSyncResult) {
 		state.Failures[item.id] = item.err.Error()
 		return
 	}
+	state.runSucceeded++
 	delete(state.Failures, item.id)
 	state.Stats.Created += item.created
 	state.Stats.Deleted += item.deleted

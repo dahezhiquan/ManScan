@@ -54,6 +54,8 @@ type cvelistStats struct {
 }
 
 type cvelistCheckpoint struct {
+	// Per-execution successes are not persisted: prior runs must not mask all-failed retries.
+	runSucceeded    int
 	ProgressCurrent int64                `json:"progress_current"`
 	ProgressTotal   int64                `json:"progress_total"`
 	Archive         *cvelistArchiveAsset `json:"archive,omitempty"`
@@ -308,7 +310,7 @@ func (h *cvelistComponentsHandler) executeLocked(ctx context.Context, repo repos
 	if err := reportCvelistProgress(ctx, progress, state, "finished"); err != nil {
 		return err
 	}
-	if len(state.Failures) > 0 {
+	if len(state.Failures) > 0 && state.runSucceeded == 0 {
 		return fmt.Errorf("%d 个 CVE 同步失败，断点及失败明细已保留，下次先重试失败项", len(state.Failures))
 	}
 	return nil
@@ -471,8 +473,12 @@ func syncCvelistSnapshot(ctx context.Context, repo repository.CVEListComponentsR
 
 func reportCvelistProgress(ctx context.Context, progress service.ProgressReporter, state *cvelistCheckpoint, phase string) error {
 	s := state.Stats
+	message := fmt.Sprintf("%s；累计处理次数 %d，本轮累计已提交新增组件 %d，删除 %d，未变化 %d，rejected %d，空产品 %d，无明确影响 %d，无效编号 %d，失败 %d", cvelistProgressSummary(state), s.Processed, s.Created, s.Deleted, s.Unchanged, s.Rejected, s.EmptyProducts, s.NotAffected, s.InvalidIDs, len(state.Failures))
+	if phase == "finished" && len(state.Failures) > 0 && state.runSucceeded > 0 {
+		message += fmt.Sprintf("；任务部分成功，本次成功处理 %d 个 CVE；失败明细已保留，下次先重试失败项", state.runSucceeded)
+	}
 	return reportProgress(ctx, progress, state.ProgressCurrent, max(state.ProgressCurrent, state.ProgressTotal), phase,
-		fmt.Sprintf("%s；累计处理次数 %d，本轮累计已提交新增组件 %d，删除 %d，未变化 %d，rejected %d，空产品 %d，无明确影响 %d，无效编号 %d，失败 %d", cvelistProgressSummary(state), s.Processed, s.Created, s.Deleted, s.Unchanged, s.Rejected, s.EmptyProducts, s.NotAffected, s.InvalidIDs, len(state.Failures)))
+		message)
 }
 
 func cvelistProgressSummary(state *cvelistCheckpoint) string {
