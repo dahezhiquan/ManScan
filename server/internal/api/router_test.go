@@ -33,6 +33,7 @@ func TestNewRouterRegistersVulnerabilityStatusRoutes(t *testing.T) {
 	assertRouteRegistered(t, routes, "PUT", "/api/v1/users/:username")
 	assertRouteRegistered(t, routes, "DELETE", "/api/v1/users/:username")
 	assertRouteRegistered(t, routes, "DELETE", "/api/v1/vulnerabilities")
+	assertRouteRegistered(t, routes, "GET", "/api/v1/vulnerabilities/by-asset")
 	assertRouteRegistered(t, routes, "GET", "/api/v1/vulnerabilities/export")
 	assertRouteRegistered(t, routes, "PATCH", "/api/v1/vulnerabilities/status")
 	assertRouteRegistered(t, routes, "PATCH", "/api/v1/vulnerabilities/:id/status")
@@ -232,6 +233,7 @@ func (noopVulnerabilityIntelligenceHandler) Stats(*gin.Context) {}
 func (noopVulnerabilityIntelligenceHandler) Get(*gin.Context)   {}
 
 func (noopVulnerabilityHandler) List(*gin.Context)              {}
+func (noopVulnerabilityHandler) ListByAsset(*gin.Context)       {}
 func (noopVulnerabilityHandler) Export(*gin.Context)            {}
 func (noopVulnerabilityHandler) Detail(*gin.Context)            {}
 func (noopVulnerabilityHandler) UpdateStatus(*gin.Context)      {}

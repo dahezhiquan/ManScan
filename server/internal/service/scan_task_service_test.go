@@ -2744,6 +2744,10 @@ func (s *vulnerabilityRepositoryStub) List(_ context.Context, _ dto.ListVulnerab
 	return &dto.PageResult[entity.Vulnerability]{}, nil
 }
 
+func (s *vulnerabilityRepositoryStub) ListByAsset(_ context.Context, _ dto.ListAssetVulnerabilitiesQuery) (*dto.PageResult[entity.Vulnerability], error) {
+	return &dto.PageResult[entity.Vulnerability]{}, nil
+}
+
 func (s *vulnerabilityRepositoryStub) EachFiltered(_ context.Context, _ dto.ListVulnerabilitiesQuery, _ func(entity.Vulnerability) error) error {
 	return nil
 }

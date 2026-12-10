@@ -1819,6 +1819,61 @@ curl "http://127.0.0.1:8686/api/v1/vulnerabilities?page=1&page_size=20&keyword=s
   - 翻页、修改每页数量、修改筛选条件时重新请求列表；筛选条件变化后将 `page` 重置为 `1`。
   - 严重级别建议按 `critical`、`high`、`medium`、`low`、`info`、`unknown` 做固定选项；状态建议按 `unreviewed`、`confirmed`、`ticketed`、`fixed`、`recurred`、`false_positive`、`ignored` 做固定选项。
 
+### 按资产查询漏洞列表
+
+- 请求方法和路径：`GET /api/v1/vulnerabilities/by-asset`
+- 说明：按一个域名资产的完整 Endpoint 或一个主机 IP 分页查询漏洞。必须且只能提供 `asset_endpoint` 或 `asset_host` 其中一个。查询会排除 `false_positive` 状态，其他状态（包括 `fixed`）仍会返回。
+- 请求参数：
+
+| 参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `asset_endpoint` | `string` | 与 `asset_host` 二选一 | 域名资产的完整 Endpoint，要求包含主机和端口，例如 `app.example.test:8375`；IPv6 Endpoint 使用方括号，例如 `[2001:db8::1]:8375` |
+| `asset_host` | `string` | 与 `asset_endpoint` 二选一 | 主机资产 IP 地址，支持 IPv4 和 IPv6 |
+| `page` | `int` | 否 | 页码，最小为 `1`，默认 `1` |
+| `page_size` | `int` | 否 | 每页数量，范围 `1-100`，默认 `10` |
+
+- 响应格式：成功时返回标准分页响应，`items` 使用漏洞列表字段，包含 `id`、`name`、`severity`、`template_id`、`asset_path`、`asset_endpoint`、`asset_host`、`status`、`tags`、`latest_scan_task_name`、`protocol` 和 `last_found_at`。
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "page": 1,
+    "pageSize": 20,
+    "total": 1,
+    "totalPages": 1,
+    "items": [
+      {
+        "id": 1,
+        "name": "Example vulnerability",
+        "severity": "high",
+        "template_id": "example-template",
+        "asset_path": "https://app.example.test/login",
+        "asset_endpoint": "app.example.test:443",
+        "asset_host": "192.0.2.15",
+        "status": "unreviewed",
+        "tags": [],
+        "latest_scan_task_name": "example-scan",
+        "protocol": "http",
+        "last_found_at": "2026-12-09T10:00:00Z"
+      }
+    ]
+  }
+}
+```
+- 排序：按严重级别 `critical`、`high`、`medium`、`low`、`info`、`unknown` 排序，同级按 `last_found_at DESC, id DESC` 排序。
+- 错误码说明：
+  - `40001`：资产参数缺失、同时提供两种资产参数、Endpoint 不完整、IP 非法或分页参数非法
+  - `40101`：未登录或登录状态无效
+  - `50001`：查询资产漏洞列表失败
+- 使用示例：
+
+```bash
+curl "http://127.0.0.1:8686/api/v1/vulnerabilities/by-asset?asset_endpoint=app.example.test%3A8375&page=1&page_size=20"
+curl "http://127.0.0.1:8686/api/v1/vulnerabilities/by-asset?asset_host=192.0.2.15&page=1&page_size=20"
+```
+
 ## 18.1 导出漏洞筛选结果
 
 - 请求方法和路径：`GET /api/v1/vulnerabilities/export`
