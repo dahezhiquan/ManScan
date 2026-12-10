@@ -1705,6 +1705,23 @@ func TestGetProgressReconcilesStoredSnapshotWithTaskStatus(t *testing.T) {
 	}
 }
 
+func TestGetProgressUsesActiveDatabaseStatusOverStaleFinishedSnapshot(t *testing.T) {
+	t.Parallel()
+	svc := &scanTaskService{runtimeDir: t.TempDir()}
+	if err := os.MkdirAll(svc.runtimeTaskDir(13), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data := []byte(`{"total_requests":135671,"requests":14235,"percent":100,"finished":true,"finished_status":"success","progress_status":"finished"}`)
+	if err := os.WriteFile(svc.progressFilePath(13), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	progress := svc.getProgress(context.Background(), 13, "running")
+	if progress.Finished || progress.FinishedStatus != "running" || progress.ProgressStatus != "running" {
+		t.Fatalf("active database status did not override stale terminal progress: %+v", progress)
+	}
+}
+
 func TestCancelRejectsFinishedTask(t *testing.T) {
 	t.Parallel()
 

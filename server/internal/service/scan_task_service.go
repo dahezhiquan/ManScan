@@ -1113,6 +1113,19 @@ func (s *scanTaskService) getProgress(ctx context.Context, taskID int64, status 
 				if snapshot.FinishedStatus == "success" {
 					snapshot.Percent = 100
 				}
+			} else if normalizedStatus := normalizeTaskStatus(status); normalizedStatus != "" {
+				// A different server instance may have a stale terminal progress file
+				// for this task while the shared database records a resumed/running
+				// task. The database status is authoritative when no live State exists.
+				snapshot.Finished = false
+				snapshot.FinishedStatus = normalizedStatus
+				if snapshot.ProgressStatus == "finished" {
+					if snapshot.TotalRequests > 0 {
+						snapshot.ProgressStatus = "running"
+					} else {
+						snapshot.ProgressStatus = "calculating"
+					}
+				}
 			}
 			if snapshot.ProgressStatus == "" {
 				switch {
