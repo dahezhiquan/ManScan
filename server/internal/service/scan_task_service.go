@@ -752,7 +752,7 @@ func (s *scanTaskService) Subscribe(
 	}
 
 	state := s.getState(taskID)
-	if state == nil || state.SnapshotProgress().Finished {
+	if state == nil || state.SnapshotProgress().Finished || isFinishedTaskStatus(task.Status) {
 		progress := s.getProgress(ctx, taskID, task.Status)
 		events, _, nextOffset, readErr := scanruntime.ReadLogEventsFromFile(s.logFilePath(taskID), offset, scanruntime.MaxLogPageSize)
 		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
@@ -765,14 +765,14 @@ func (s *scanTaskService) Subscribe(
 	ch, cancel := state.Subscribe()
 	page := state.EventsSince(offset, scanruntime.MaxLogPageSize)
 	events := scanruntime.FilterFrontendLogEvents(page.Events)
-	progress := state.SnapshotProgress()
+	progress := reconcileProgressSnapshot(state.SnapshotProgress(), task.Status)
 	currentTask := func() dto.ScanTaskSummary {
 		current := taskSummary
 		applyRuntimeResultSummary(&current, state.SnapshotResultSummary())
 		return current
 	}
 	currentProgress := func() scanruntime.TaskProgressSnapshot {
-		return state.SnapshotProgress()
+		return reconcileProgressSnapshot(state.SnapshotProgress(), task.Status)
 	}
 	return &taskSummary, progress, events, page.NextOffset, ch, currentTask, currentProgress, cancel, nil
 }
@@ -1097,50 +1097,14 @@ func (s *scanTaskService) releaseState(taskID int64, runtime *scanTaskRuntime) {
 
 func (s *scanTaskService) getProgress(ctx context.Context, taskID int64, status string) scanruntime.TaskProgressSnapshot {
 	if state := s.getState(taskID); state != nil {
-		return state.SnapshotProgress()
+		return reconcileProgressSnapshot(state.SnapshotProgress(), status)
 	}
 
 	data, err := os.ReadFile(s.progressFilePath(taskID))
 	if err == nil {
 		var snapshot scanruntime.TaskProgressSnapshot
 		if json.Unmarshal(data, &snapshot) == nil {
-			// After a server restart, cancellation can finish in the database
-			// without a live State to update the old on-disk progress snapshot.
-			if isFinishedTaskStatus(status) {
-				snapshot.Finished = true
-				snapshot.FinishedStatus = normalizeTaskStatus(status)
-				snapshot.ProgressStatus = "finished"
-				if snapshot.FinishedStatus == "success" {
-					snapshot.Percent = 100
-				}
-			} else if normalizedStatus := normalizeTaskStatus(status); normalizedStatus != "" {
-				// A different server instance may have a stale terminal progress file
-				// for this task while the shared database records a resumed/running
-				// task. The database status is authoritative when no live State exists.
-				snapshot.Finished = false
-				snapshot.FinishedStatus = normalizedStatus
-				if snapshot.ProgressStatus == "finished" {
-					if snapshot.TotalRequests > 0 {
-						snapshot.ProgressStatus = "running"
-					} else {
-						snapshot.ProgressStatus = "calculating"
-					}
-				}
-			}
-			if snapshot.ProgressStatus == "" {
-				switch {
-				case snapshot.Finished:
-					snapshot.ProgressStatus = "finished"
-				case snapshot.TotalRequests > 0:
-					snapshot.ProgressStatus = "running"
-				default:
-					snapshot.ProgressStatus = "calculating"
-				}
-			}
-			if snapshot.LastMessage == "" && snapshot.ProgressStatus == "calculating" {
-				snapshot.LastMessage = "扫描进度更新"
-			}
-			return snapshot
+			return reconcileProgressSnapshot(snapshot, status)
 		}
 	}
 
@@ -1172,6 +1136,46 @@ func (s *scanTaskService) getProgress(ctx context.Context, taskID int64, status 
 		}
 	}
 
+	return snapshot
+}
+
+func reconcileProgressSnapshot(snapshot scanruntime.TaskProgressSnapshot, status string) scanruntime.TaskProgressSnapshot {
+	normalizedStatus := normalizeTaskStatus(status)
+	if isFinishedTaskStatus(normalizedStatus) {
+		// After a server restart, cancellation can finish in the database without
+		// a live State to update the old on-disk progress snapshot.
+		snapshot.Finished = true
+		snapshot.FinishedStatus = normalizedStatus
+		snapshot.ProgressStatus = "finished"
+		if normalizedStatus == "success" {
+			snapshot.Percent = 100
+		}
+	} else if normalizedStatus != "" {
+		// Another server may be running or resuming this task while this instance
+		// still holds a terminal snapshot from an earlier state of the same task.
+		snapshot.Finished = false
+		snapshot.FinishedStatus = normalizedStatus
+		if snapshot.ProgressStatus == "finished" {
+			if snapshot.TotalRequests > 0 {
+				snapshot.ProgressStatus = "running"
+			} else {
+				snapshot.ProgressStatus = "calculating"
+			}
+		}
+	}
+	if snapshot.ProgressStatus == "" {
+		switch {
+		case snapshot.Finished:
+			snapshot.ProgressStatus = "finished"
+		case snapshot.TotalRequests > 0:
+			snapshot.ProgressStatus = "running"
+		default:
+			snapshot.ProgressStatus = "calculating"
+		}
+	}
+	if snapshot.LastMessage == "" && snapshot.ProgressStatus == "calculating" {
+		snapshot.LastMessage = "扫描进度更新"
+	}
 	return snapshot
 }
 

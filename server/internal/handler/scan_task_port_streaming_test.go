@@ -21,8 +21,39 @@ type livePortLogService struct {
 	events chan scanruntime.TaskLogEvent
 }
 
+type remoteRunningTaskService struct {
+	service.ScanTaskService
+}
+
 func (s livePortLogService) Subscribe(context.Context, int64, int64) (*dto.ScanTaskSummary, scanruntime.TaskProgressSnapshot, []scanruntime.TaskLogEvent, int64, chan scanruntime.TaskLogEvent, func() dto.ScanTaskSummary, func() scanruntime.TaskProgressSnapshot, func(), error) {
 	return &dto.ScanTaskSummary{ID: 1}, scanruntime.TaskProgressSnapshot{}, nil, 0, s.events, nil, nil, nil, nil
+}
+
+func (remoteRunningTaskService) Subscribe(context.Context, int64, int64) (*dto.ScanTaskSummary, scanruntime.TaskProgressSnapshot, []scanruntime.TaskLogEvent, int64, chan scanruntime.TaskLogEvent, func() dto.ScanTaskSummary, func() scanruntime.TaskProgressSnapshot, func(), error) {
+	return &dto.ScanTaskSummary{ID: 1, Status: "running"}, scanruntime.TaskProgressSnapshot{FinishedStatus: "running"}, nil, 0, nil, nil, nil, nil, nil
+}
+
+func (remoteRunningTaskService) Get(context.Context, int64) (*dto.GetScanTaskResponse, error) {
+	return &dto.GetScanTaskResponse{
+		Task:     dto.ScanTaskSummary{ID: 1, Status: "running"},
+		Progress: scanruntime.TaskProgressSnapshot{FinishedStatus: "running"},
+	}, nil
+}
+
+func TestRemoteRunningTaskStreamDoesNotCompleteWithoutLocalRuntime(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	writer := httptest.NewRecorder()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	request := httptest.NewRequest(http.MethodGet, "/api/v1/scans/1/stream", nil).WithContext(ctx)
+	ginContext, _ := gin.CreateTestContext(writer)
+	ginContext.Request = request
+	ginContext.Params = gin.Params{{Key: "id", Value: "1"}}
+
+	NewScanTaskHandler(remoteRunningTaskService{}).Stream(ginContext)
+	if strings.Contains(writer.Body.String(), "event: complete") {
+		t.Fatalf("active remote task stream was marked complete: %s", writer.Body.String())
+	}
 }
 
 func TestPortScanLiveSSEFlushesBeforeCompletion(t *testing.T) {

@@ -1722,6 +1722,26 @@ func TestGetProgressUsesActiveDatabaseStatusOverStaleFinishedSnapshot(t *testing
 	}
 }
 
+func TestGetProgressReconcilesStaleRuntimeWithActiveDatabaseStatus(t *testing.T) {
+	t.Parallel()
+	runtimeDir := t.TempDir()
+	state, err := scanruntime.NewState(13, "task-13", "stale-task", 1, runtimeDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer state.Close()
+	state.MarkFinished("success", time.Now(), "old completion")
+	svc := &scanTaskService{
+		runtimeDir: runtimeDir,
+		states:     map[int64]*scanTaskRuntime{13: newScanTaskRuntime(state)},
+	}
+
+	progress := svc.getProgress(context.Background(), 13, "running")
+	if progress.Finished || progress.FinishedStatus != "running" || progress.ProgressStatus == "finished" {
+		t.Fatalf("active database status did not override stale runtime: %+v", progress)
+	}
+}
+
 func TestCancelRejectsFinishedTask(t *testing.T) {
 	t.Parallel()
 

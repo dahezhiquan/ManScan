@@ -1691,7 +1691,7 @@ curl "http://127.0.0.1:8686/api/v1/scans/1/logs?direction=before&offset=0&limit=
   - `result` 类型事件中的 `event.tags` 为该命中结果的模板标签，包含 `tech`、`detect` 或 `favicon` 任一标签时计入 `tech_count`
   - `result` 类型事件中的 `event.result_key` 为后端生成的不透明结构化去重键，历史统计恢复、实时日志去重和续传补发均以该字段为准；`event.template_id` 与 `event.severity` 用于结构化统计分类。
   - 开启 `matcher_status` 后产生的 `match_failure` 事件只用于展示匹配失败调试信息，不会触发漏洞命中统计刷新
-  - 任务结束后发送 `complete`
+  - 任务结束后发送 `complete`。请求到没有该任务本地运行态的服务实例时，如果数据库状态仍为活动状态，SSE 每 2 秒轮询并发送任务快照，不会提前发送 `complete`；终态变化后发送最终快照和 `complete`
   - SSE 默认过滤 `warn/error` 事件，包括 `task_failed`，不推送扫描器具体报错；唯一例外是 `level=error`、`type=asset_domain_screenshot_target_failed`，其消息只包含域名、失败阶段和固定原因描述。逐目标截图成功、失败、中止事件与日志查询接口采用相同格式和背景色规则，补发和实时推送均保留。`complete` 消息不包含诊断详情。扫描执行失败后，可通过任务详情或日志查询接口的 `progress.last_message` 获取失败阶段及退出原因摘要；扫描器诊断详情只记录在服务端日志与任务原始日志中。
 
 - `snapshot` 示例：

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"ManScan/server/internal/middleware"
 	"ManScan/server/internal/model/dto"
@@ -40,6 +41,8 @@ type ScanTaskHandler interface {
 type scanTaskHandler struct {
 	service service.ScanTaskService
 }
+
+const scanTaskRemoteStreamPollInterval = 2 * time.Second
 
 func NewScanTaskHandler(scanTaskService service.ScanTaskService) ScanTaskHandler {
 	return &scanTaskHandler{service: scanTaskService}
@@ -466,16 +469,44 @@ func (h *scanTaskHandler) Stream(c *gin.Context) {
 	}); err != nil {
 		return
 	}
-
-	if ch == nil {
-		_ = sendSSE("complete", gin.H{"task_id": taskID, "status": task.Status})
-		return
-	}
-
 	currentOffset := nextOffset
 	if currentOffset < offset {
 		currentOffset = offset
 	}
+
+	if ch == nil {
+		if isTerminalScanTaskStatus(task.Status) || progress.Finished {
+			_ = sendSSE("complete", gin.H{"task_id": taskID, "status": task.Status})
+			return
+		}
+
+		ticker := time.NewTicker(scanTaskRemoteStreamPollInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-c.Request.Context().Done():
+				return
+			case <-ticker.C:
+				current, getErr := h.service.Get(c.Request.Context(), taskID)
+				if getErr != nil {
+					continue
+				}
+				if err := sendSSE("snapshot", gin.H{
+					"task":       current.Task,
+					"progress":   current.Progress,
+					"events":     []scanruntime.TaskLogEvent{},
+					"nextOffset": currentOffset,
+				}); err != nil {
+					return
+				}
+				if isTerminalScanTaskStatus(current.Task.Status) || current.Progress.Finished {
+					_ = sendSSE("complete", gin.H{"task_id": taskID, "status": current.Task.Status})
+					return
+				}
+			}
+		}
+	}
+
 	for {
 		select {
 		case <-c.Request.Context().Done():
@@ -513,6 +544,15 @@ func (h *scanTaskHandler) Stream(c *gin.Context) {
 				return
 			}
 		}
+	}
+}
+
+func isTerminalScanTaskStatus(status string) bool {
+	switch strings.ToLower(strings.TrimSpace(status)) {
+	case "success", "failed", "cancelled", "paused":
+		return true
+	default:
+		return false
 	}
 }
 
