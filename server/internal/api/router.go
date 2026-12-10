@@ -28,6 +28,7 @@ func NewRouter(
 	vulnerabilityIntelligenceHandler handler.VulnerabilityIntelligenceHandler,
 	attackPathTaskHandler handler.AttackPathTaskHandler,
 	notificationHandler handler.NotificationHandler,
+	docDocumentHandler handler.DocDocumentHandler,
 	scheduledJobHandlers ...handler.ScheduledJobHandler,
 ) *gin.Engine {
 	router := gin.New()
@@ -129,6 +130,10 @@ func NewRouter(
 
 	protected.GET("/settings/theme", settingHandler.GetTheme)
 	protected.PUT("/settings/theme", settingHandler.UpdateTheme)
+
+	if docDocumentHandler != nil {
+		protected.GET("/documents/content", docDocumentHandler.GetContentByTitle)
+	}
 
 	protected.GET("/scans", scanTaskHandler.List)
 	protected.GET("/scans/stats", scanTaskHandler.Stats)

@@ -76,6 +76,7 @@ func Run() error {
 	assetConfigCenterRepository := repository.NewAssetConfigCenterRepository(db)
 	thirdPartyAPIKeyRepository := repository.NewThirdPartyAPIKeyRepository(db)
 	userSettingRepository := repository.NewUserSettingRepository(db)
+	docDocumentService := service.NewDocDocumentService(repository.NewDocDocumentRepository(db))
 	userRepository := repository.NewUserRepository(db)
 	userSessionRepository := repository.NewUserSessionRepository(db)
 	authChallengeRepository := repository.NewAuthChallengeRepository(db)
@@ -225,6 +226,7 @@ func Run() error {
 		handler.NewVulnerabilityIntelligenceHandler(vulnerabilityIntelligenceService),
 		handler.NewAttackPathTaskHandler(attackPathTaskService),
 		handler.NewNotificationHandler(notificationService, logger),
+		handler.NewDocDocumentHandler(docDocumentService),
 		handler.NewScheduledJobHandler(scheduledJobService),
 	)
 	workerContext, stopWorkers := context.WithCancel(context.Background())

@@ -659,6 +659,41 @@ curl -X PUT "http://127.0.0.1:8686/api/v1/settings/theme" \
 
 - `docs/SQL/create_manscan_user_settings.sql`：用户设置表，按当前登录用户保存主题标识和深色模式开关。
 
+## 文章正文查询
+
+`GET /api/v1/documents/content` 需要登录。接口从 `manscan_doc_documents` 读取 Markdown 正文。
+
+| 查询参数 | 类型 | 必填 | 说明 |
+|----------|------|------|------|
+| `title` | `string` | 是 | 1–200 个字符，至少包含一个非空白字符。使用数据库标题字段的等值比较规则。 |
+
+同一标题匹配多篇时，返回最近更新的一篇。更新时间相同时，按文章 ID 降序取第一篇。
+
+成功响应中的 `data.content_md` 是原始 Markdown 字符串。文章正文为空时返回空字符串。
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "content_md": "# 使用说明\n\n这里是正文。"
+  }
+}
+```
+
+| HTTP 状态 | 错误码 | 说明 |
+|-----------|--------|------|
+| 400 | `40001` | 标题缺失或格式无效 |
+| 401 | `40101` | 未登录或登录状态已失效 |
+| 404 | `40401` | 没有匹配标题的文章 |
+| 500 | `50001` | 查询或鉴权失败 |
+
+```bash
+curl --get "http://127.0.0.1:8686/api/v1/documents/content" \
+  -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \
+  --data-urlencode "title=使用说明"
+```
+
 ## 1. 获取模板列表
 
 - 请求方法和路径：`GET /api/v1/templates`
