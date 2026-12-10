@@ -1862,7 +1862,7 @@ curl "http://127.0.0.1:8686/api/v1/vulnerabilities?page=1&page_size=20&keyword=s
   }
 }
 ```
-- 排序：按严重级别 `critical`、`high`、`medium`、`low`、`info`、`unknown` 排序，同级按 `last_found_at DESC, id DESC` 排序。
+- 排序：在分页前先按严重级别 `critical`、`high`、`medium`、`low`、`info`、`unknown` 排序，其他等级排最后；同级按状态 `confirmed`（已确认）、`ticketed`（已发单）、`recurred`（复发）、`fixed`（已修复）、`unreviewed`（未审核）、`ignored`（忽略）、空值或其他未知状态排序；等级和状态相同时按 `last_found_at DESC, id DESC` 排序。等级和状态比较均不区分大小写。
 - 错误码说明：
   - `40001`：资产参数缺失、同时提供两种资产参数、Endpoint 不完整、IP 非法或分页参数非法
   - `40101`：未登录或登录状态无效
