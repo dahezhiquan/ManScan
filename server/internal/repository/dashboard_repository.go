@@ -29,12 +29,11 @@ func NewDashboardRepository(db *gorm.DB) DashboardRepository {
 	return &dashboardRepository{db: db}
 }
 
-// ListVulnerabilityCounts 在一次查询中按状态和等级统计排除已修复、误报后的漏洞。
+// ListVulnerabilityCounts 按状态和等级统计全部漏洞，供主页展示完整处理状态。
 func (repo *dashboardRepository) ListVulnerabilityCounts(ctx context.Context) ([]entity.DashboardVulnerabilityCount, error) {
 	counts := make([]entity.DashboardVulnerabilityCount, 0)
 	err := repo.db.WithContext(ctx).Model(&entity.Vulnerability{}).
 		Select("LOWER(COALESCE(status, '')) AS status, LOWER(COALESCE(severity, '')) AS severity, COUNT(*) AS count").
-		Where("LOWER(COALESCE(status, '')) NOT IN ?", excludedAssetVulnerabilityStatuses).
 		Group("LOWER(COALESCE(status, '')), LOWER(COALESCE(severity, ''))").Scan(&counts).Error
 	return counts, err
 }

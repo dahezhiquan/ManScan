@@ -96,6 +96,7 @@ func TestDashboardRepositoryVulnerabilityCountsAndHighRiskPorts(t *testing.T) {
 		{Status: "unreviewed", Severity: "critical"}, {Status: "UNREVIEWED", Severity: "CRITICAL"},
 		{Status: "confirmed", Severity: "high"}, {Status: "ticketed", Severity: "medium"},
 		{Status: "FiXeD", Severity: "low"}, {Status: "FALSE_POSITIVE", Severity: "info"}, {Status: "ignored", Severity: "unknown"},
+		{Status: "recurred", Severity: "high"},
 	})
 	createDashboardRows(t, db, &[]entity.AssetHostPort{
 		{IPAddress: "10.0.0.1", PortProtocol: "tcp", PortNumber: 80, ServiceName: dashboardString("http"), IsAlive: true, IsHighRiskPort: assetDomainTestPtr(true)},
@@ -107,21 +108,27 @@ func TestDashboardRepositoryVulnerabilityCountsAndHighRiskPorts(t *testing.T) {
 	})
 	repo := NewDashboardRepository(db)
 	counts, err := repo.ListVulnerabilityCounts(context.Background())
-	if err != nil || len(counts) != 4 {
-		t.Fatalf("counts = %+v, error = %v, want 4 groups", counts, err)
+	if err != nil || len(counts) != 7 {
+		t.Fatalf("counts = %+v, error = %v, want 7 groups", counts, err)
 	}
 	var total, pending int64
+	statuses := make(map[string]int64)
 	for _, count := range counts {
-		if count.Status == "fixed" || count.Status == "false_positive" {
-			t.Fatalf("excluded status returned: %+v", count)
-		}
+		statuses[count.Status] += count.Count
 		total += count.Count
 		if count.Status == "unreviewed" && count.Severity == "critical" {
 			pending = count.Count
 		}
 	}
-	if total != 5 || pending != 2 {
-		t.Fatalf("total/pending = %d/%d, want 5/2", total, pending)
+	if total != 8 || pending != 2 {
+		t.Fatalf("total/pending = %d/%d, want 8/2", total, pending)
+	}
+	wantStatuses := map[string]int64{
+		"unreviewed": 2, "confirmed": 1, "ticketed": 1, "fixed": 1,
+		"recurred": 1, "false_positive": 1, "ignored": 1,
+	}
+	if !reflect.DeepEqual(statuses, wantStatuses) {
+		t.Fatalf("statuses = %+v, want %+v", statuses, wantStatuses)
 	}
 	ports, err := repo.CountHighRiskOpenPorts(context.Background())
 	if err != nil || ports != 2 {

@@ -32,7 +32,8 @@ Authorization: Bearer <access_token>
 
 统计口径说明：
 
-- 漏洞数量与资产风险统计统一排除 `fixed`（已修复）、`false_positive`（误报），状态比较不区分大小写；`ignored`（忽略）仍参与统计。适用于主页漏洞概览、资产风险分布、主机漏洞排行，以及域名/主机资产列表、详情、筛选与导出。
+- 主页“漏洞处理状态”（`vulnerability_status`）统计全部状态，包含 `fixed`（已修复）、`false_positive`（误报）及 `ignored`（忽略），总数也包含这些状态。
+- 其他漏洞数量与资产风险统计继续排除 `fixed`、`false_positive`，状态比较不区分大小写；`ignored` 仍参与统计。适用于资产风险分布、主机漏洞排行，以及域名/主机资产列表、详情、筛选与导出；主页待处理漏洞仍仅统计 `unreviewed`（未审核）。
 
 - 扫描任务响应中的 `tech_count` 表示指纹命中数量，即命中结果中 `info.tags` 包含 `tech`、`detect` 或 `favicon` 任一标签的数量，不再根据模板名称或结果名称是否包含“指纹识别”判断。
 
@@ -52,13 +53,13 @@ Authorization: Bearer <access_token>
   "message": "success",
   "data": {
     "vulnerability_status": {
-      "total": 78,
+      "total": 97,
       "unreviewed": 40,
       "confirmed": 20,
       "ticketed": 10,
-      "fixed": 0,
+      "fixed": 12,
       "recurred": 3,
-      "false_positive": 0,
+      "false_positive": 7,
       "ignored": 5
     },
     "pending_vulnerabilities": {
@@ -73,7 +74,7 @@ Authorization: Bearer <access_token>
 }
 ```
 
-- 字段说明：所有数量均为整数；`vulnerability_status` 从 `manscan_vulnerabilities` 统计排除已修复、误报后的漏洞记录，`total` 包含忽略状态；七个状态字段保留，其中 `fixed`、`false_positive` 固定返回 `0`，其余分别统计未审核、已确认、已发单、复发和忽略。
+- 字段说明：所有数量均为整数；`vulnerability_status` 从 `manscan_vulnerabilities` 统计全部漏洞记录，不按处理状态排除，状态比较不区分大小写。`total` 包含已修复、误报和忽略；七个状态字段分别返回未审核、已确认、已发单、已修复、复发、误报和忽略的实际数量，无对应记录时返回 `0`。此全量口径仅用于漏洞处理状态，不改变资产风险、主机漏洞排行及资产漏洞数量的排除规则。
 - 待处理口径：仅统计 `status=unreviewed` 的漏洞，`total` 与 `vulnerability_status.unreviewed` 相等，等级字段依次表示严重、高危、中危、低危。`info`、`unknown` 等等级计入 `total`，不计入这四个等级字段，因此四项之和可能小于 `total`。
 - 高危开放端口口径：`manscan_asset_host_port` 中同时满足 `is_alive=1` 和 `is_high_risk_port=1` 的记录，按 `ip_address` 与 `port_number` 去重后计数；不同主机的相同端口数字分别计数。
 - 错误码：`40101` / HTTP 401 表示未登录或令牌无效；`50301` / HTTP 503 表示查询失败或超时，`data=null`，可稍后重试。
