@@ -132,7 +132,7 @@ func validThirdPartyAPIKeyInput(platformURL, description string) bool {
 }
 
 func validThirdPartyAPIKey(key string) bool {
-	return strings.TrimSpace(key) != "" && len(key) <= 512 && strings.IndexFunc(key, unicode.IsControl) < 0
+	return strings.TrimSpace(key) != "" && len(key) <= 8*1024 && strings.IndexFunc(key, unicode.IsControl) < 0
 }
 
 // Get 返回单条配置的非敏感元信息。

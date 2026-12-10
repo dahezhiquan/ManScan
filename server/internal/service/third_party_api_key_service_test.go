@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 
@@ -95,7 +96,7 @@ func TestThirdPartyAPIKeyServiceEncryptsKeyAndHidesItFromResponses(t *testing.T)
 		t.Fatalf("GetPlaintext() = %+v, %v; want original key", plaintext, err)
 	}
 	// 最长允许的明文必须可往返解密，且密文可放入数据库列。
-	longKey := strings.Repeat("k", 512)
+	longKey := strings.Repeat("k", 8*1024)
 	if _, err := svc.Update(context.Background(), created.ID, dto.UpdateThirdPartyAPIKeyRequest{
 		Key: &longKey, PlatformURL: "https://api.example.com",
 	}); err != nil {
@@ -104,11 +105,27 @@ func TestThirdPartyAPIKeyServiceEncryptsKeyAndHidesItFromResponses(t *testing.T)
 	if err := db.First(&stored, created.ID).Error; err != nil {
 		t.Fatal(err)
 	}
-	if len(stored.EncryptedKey) > 1024 {
+	if len(stored.EncryptedKey) > 65535 {
 		t.Fatal("ciphertext exceeds the database column size")
 	}
 	if decrypted, err := box.Decrypt(stored.EncryptedKey); err != nil || decrypted != longKey {
 		t.Fatalf("maximum length key failed to round trip: %v", err)
+	}
+	// Service 也须独立执行字节长度校验，不能仅依赖 Handler 的字符数校验。
+	for _, key := range []string{strings.Repeat("k", 8193), strings.Repeat("界", 2731), "session=fake\r\nInjected: value"} {
+		if _, err := svc.Create(context.Background(), dto.CreateThirdPartyAPIKeyRequest{
+			Key: key, PlatformURL: "https://api.example.test",
+		}); !errors.Is(err, service.ErrInvalidThirdPartyAPIKey) {
+			t.Fatalf("Create(invalid key) error = %v", err)
+		}
+		if _, err := svc.Update(context.Background(), created.ID, dto.UpdateThirdPartyAPIKeyRequest{
+			Key: &key, PlatformURL: "https://api.example.test",
+		}); !errors.Is(err, service.ErrInvalidThirdPartyAPIKey) {
+			t.Fatalf("Update(invalid key) error = %v", err)
+		}
+	}
+	if plaintext, err := svc.GetPlaintext(context.Background(), created.ID); err != nil || plaintext.Key != longKey {
+		t.Fatalf("rejected updates must retain the existing key: %v", err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

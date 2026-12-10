@@ -23,14 +23,14 @@ type ThirdPartyAPIKeyPlaintextResponse struct {
 }
 
 type CreateThirdPartyAPIKeyRequest struct {
-	Key                string `json:"key" binding:"required,max=512"`
+	Key                string `json:"key" binding:"required,max=8192"`
 	PlatformURL        string `json:"platform_url" binding:"required,max=2048"`
 	RateLimitPerMinute uint32 `json:"rate_limit_per_minute"`
 	Description        string `json:"description" binding:"max=512"`
 }
 
 type UpdateThirdPartyAPIKeyRequest struct {
-	Key                *string `json:"key" binding:"omitempty,max=512"`
+	Key                *string `json:"key" binding:"omitempty,max=8192"`
 	PlatformURL        string  `json:"platform_url" binding:"required,max=2048"`
 	RateLimitPerMinute uint32  `json:"rate_limit_per_minute"`
 	Description        string  `json:"description" binding:"max=512"`

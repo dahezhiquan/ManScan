@@ -29,6 +29,7 @@ func NewRouter(
 	attackPathTaskHandler handler.AttackPathTaskHandler,
 	notificationHandler handler.NotificationHandler,
 	docDocumentHandler handler.DocDocumentHandler,
+	socVulnerabilityHandler handler.SOCVulnerabilityHandler,
 	scheduledJobHandlers ...handler.ScheduledJobHandler,
 ) *gin.Engine {
 	router := gin.New()
@@ -63,6 +64,10 @@ func NewRouter(
 	protected.GET("/templates/options/tags", templateHandler.Tags)
 	protected.GET("/templates/options/protocols", templateHandler.Protocols)
 	protected.GET("/templates/stats", templateHandler.Stats)
+
+	if socVulnerabilityHandler != nil {
+		protected.POST("/soc/vulnerabilities", socVulnerabilityHandler.Create)
+	}
 
 	protected.GET("/vulnerabilities", vulnerabilityHandler.List)
 	protected.GET("/vulnerabilities/by-asset", vulnerabilityHandler.ListByAsset)

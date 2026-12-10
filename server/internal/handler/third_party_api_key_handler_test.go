@@ -119,13 +119,92 @@ func TestThirdPartyAPIKeyHandlerCRUDAndEncryptedStorage(t *testing.T) {
 		{http.MethodPost, "/keys", `{"key":"key","platform_url":"https://user:pass@api.example.com"}`, http.StatusBadRequest},
 		{http.MethodPost, "/keys", `{"key":"key","platform_url":"https://api.example.com","rate_limit_per_minute":-1}`, http.StatusBadRequest},
 		{http.MethodPost, "/keys", `{"key":"key","platform_url":"https://api.example.com","rate_limit_per_minute":4294967296}`, http.StatusBadRequest},
-		{http.MethodPost, "/keys", `{"key":"` + strings.Repeat("k", 513) + `","platform_url":"https://api.example.com"}`, http.StatusBadRequest},
+		{http.MethodPost, "/keys", `{"key":"` + strings.Repeat("k", 8193) + `","platform_url":"https://api.example.com"}`, http.StatusBadRequest},
 		{http.MethodPost, "/keys", `{"key":"key","platform_url":"https://api.example.com","description":"` + strings.Repeat("a", 17*1024) + `"}`, http.StatusBadRequest},
 	} {
 		response := performAPIKeyRequest(t, router, request.method, request.path, request.body)
 		if response.Code != request.status {
 			t.Fatalf("%s %s status = %d, want %d; response = %s", request.method, request.path, response.Code, request.status, response.Body.String())
 		}
+	}
+}
+
+func TestThirdPartyAPIKeyHandlerLongKeyBoundaries(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db, err := gorm.Open(sqlite.Open(":memory:"), &gorm.Config{Logger: logger.Default.LogMode(logger.Silent)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&entity.ThirdPartyAPIKey{}); err != nil {
+		t.Fatal(err)
+	}
+	box, err := secretbox.New("a sufficiently long API key encryption secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h := handler.NewThirdPartyAPIKeyHandler(service.NewThirdPartyAPIKeyService(repository.NewThirdPartyAPIKeyRepository(db), box), nil)
+	router := gin.New()
+	router.Use(setAPIKeyTestRole("admin"))
+	router.POST("/keys", h.Create)
+	router.PUT("/keys/:id", h.Update)
+
+	for _, tc := range []struct {
+		name string
+		key  string
+		want int
+	}{
+		{"long_cookie", "session=" + strings.Repeat("a", 3000) + "; preference=demo", http.StatusOK},
+		{"maximum_bytes", strings.Repeat("k", 8192), http.StatusOK},
+		{"maximum_utf8_bytes", strings.Repeat("界", 2730) + "ab", http.StatusOK},
+		{"too_many_bytes", strings.Repeat("k", 8193), http.StatusBadRequest},
+		{"too_many_utf8_bytes", strings.Repeat("界", 2731), http.StatusBadRequest},
+		{"control_characters", "session=fake\r\nInjected: value", http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body, err := json.Marshal(map[string]string{"key": tc.key, "platform_url": "https://api.example.test"})
+			if err != nil {
+				t.Fatal(err)
+			}
+			created := performAPIKeyRequest(t, router, http.MethodPost, "/keys", string(body))
+			if created.Code != tc.want {
+				t.Fatalf("create status = %d, want %d", created.Code, tc.want)
+			}
+			if tc.want == http.StatusOK {
+				var item entity.ThirdPartyAPIKey
+				if err := db.Last(&item).Error; err != nil {
+					t.Fatal(err)
+				}
+				if key, err := box.Decrypt(item.EncryptedKey); err != nil || key != tc.key {
+					t.Fatalf("created key failed to round trip: %v", err)
+				}
+				assertAPIKeyResponseHidesSecrets(t, created.Body.String(), tc.key, item.EncryptedKey)
+			}
+
+			// 每次更新从短密钥开始，确认成功扩容或失败后保持原密钥。
+			ciphertext, err := box.Encrypt("original-test-key")
+			if err != nil {
+				t.Fatal(err)
+			}
+			item := entity.ThirdPartyAPIKey{EncryptedKey: ciphertext, PlatformURL: "https://api.example.test"}
+			if err := db.Create(&item).Error; err != nil {
+				t.Fatal(err)
+			}
+			updated := performAPIKeyRequest(t, router, http.MethodPut, fmt.Sprintf("/keys/%d", item.ID), string(body))
+			if updated.Code != tc.want {
+				t.Fatalf("update status = %d, want %d", updated.Code, tc.want)
+			}
+			if err := db.First(&item, item.ID).Error; err != nil {
+				t.Fatal(err)
+			}
+			wantKey := "original-test-key"
+			if tc.want == http.StatusOK {
+				wantKey = tc.key
+				assertAPIKeyResponseHidesSecrets(t, updated.Body.String(), tc.key, item.EncryptedKey)
+			}
+			if key, err := box.Decrypt(item.EncryptedKey); err != nil || key != wantKey {
+				t.Fatalf("updated key failed to round trip: %v", err)
+			}
+		})
 	}
 }
 

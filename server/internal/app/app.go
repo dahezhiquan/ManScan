@@ -227,6 +227,7 @@ func Run() error {
 		handler.NewAttackPathTaskHandler(attackPathTaskService),
 		handler.NewNotificationHandler(notificationService, logger),
 		handler.NewDocDocumentHandler(docDocumentService),
+		handler.NewSOCVulnerabilityHandler(service.NewSOCVulnerabilityService(thirdPartyAPIKeyService, apiKeyRateLimiter), logger),
 		handler.NewScheduledJobHandler(scheduledJobService),
 	)
 	workerContext, stopWorkers := context.WithCancel(context.Background())

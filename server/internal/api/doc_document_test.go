@@ -66,7 +66,7 @@ func TestDocumentContentRoute(t *testing.T) {
 	router := NewRouter(nil, noopAuthHandler{}, documentTestAuthService{}, noopTemplateHandler{}, noopScanTaskHandler{},
 		noopVulnerabilityHandler{}, noopAssetDomainHandler{}, noopAssetHostHandler{}, noopAssetConfigCenterHandler{},
 		noopThirdPartyAPIKeyHandler{}, noopSettingHandler{}, noopDashboardHandler{}, noopVulnerabilityIntelligenceHandler{},
-		nil, nil, documentHandler)
+		nil, nil, documentHandler, nil)
 	const path = "/api/v1/documents/content"
 
 	for _, test := range []struct {

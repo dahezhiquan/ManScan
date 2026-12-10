@@ -3410,7 +3410,18 @@ Content-Type: application/json
 {"data":{"records":[{"source":"chaitin","vulnerability_id":"CT-DEMO"}],"articles":[],"components":[],"pocs":[],"shodan_exposures":[]}}
 ```
 
-以下接口均要求 JWT 登录且当前用户角色为管理员。API Key 使用 AES-256-GCM 加密后只存入 `manscan_third_party_api_keys.encrypted_key`；数据库不保留明文 Key 列，列表、单条查询及增改删响应均不返回密钥明文或密文，只返回 `key_configured`。如确有必要，可使用下方明文查询接口；该接口是唯一返回明文 Key 的接口。新部署请执行 `docs/SQL/create_manscan_third_party_api_keys.sql`；已有表请先备份并执行 `docs/SQL/alter_manscan_third_party_api_keys_encrypt_key.sql`。迁移会将当前版本的 `api_key` 密文列重命名为 `encrypted_key` 并保留密文；如果数据库中存在早期独立的明文 `key` 列，迁移会删除该列及其中数据。配置密钥丢失或更换后既有密文不可恢复。请求体最大 16 KiB。
+以下接口均要求 JWT 登录且当前用户角色为管理员。API Key 使用 AES-256-GCM 加密后只存入 `manscan_third_party_api_keys.encrypted_key`；数据库不保留明文 Key 列，列表、单条查询及增改删响应均不返回密钥明文或密文，只返回 `key_configured`。如确有必要，可使用下方明文查询接口；该接口是唯一返回明文 Key 的接口。配置密钥丢失或更换后既有密文不可恢复。
+
+明文 Key 上限为 8 KiB（8192 字节），可保存长 Cookie 字符串；整个 JSON 请求体最大 16 KiB。
+
+新部署请执行 `docs/SQL/create_manscan_third_party_api_keys.sql`。已有 `encrypted_key` 列的表请先备份，在部署新版服务前执行 `docs/SQL/alter_manscan_third_party_api_keys_encrypted_key_text.sql`，将密文字段扩容为 `TEXT`，保留已有密文且无需重新加密。`docs/` 被仓库忽略规则排除，以下同步保留升级 SQL，便于随代码版本部署：
+
+```sql
+ALTER TABLE `manscan_third_party_api_keys`
+    MODIFY COLUMN `encrypted_key` TEXT NOT NULL COMMENT 'AES-GCM 加密后的第三方平台 API Key';
+```
+
+前端配套：`manscan-fe/src/utils/thirdPartyApiKeys.js` 中的 `API_KEY_LIMITS.key` 和校验提示仍为 512 字节，需要同步调整为 8192 字节；`src/components/settings/ThirdPartyApiKeyManagement.vue` 的密钥输入框通过该常量设置 `maxlength`。未同步前端时，长 Key 需通过接口提交。
 
 ### 列表
 
@@ -3456,7 +3467,7 @@ curl "http://127.0.0.1:8686/api/v1/third-party-api-keys/1/plaintext" \
 ### 新增
 
 - 请求方法和路径：`POST /api/v1/third-party-api-keys`
-- 请求参数：JSON 对象；`key` 必填且不可为空白或包含控制字符，最长 512 字节；`platform_url` 必填，仅允许带主机名且不含用户名、密码或片段的 HTTP/HTTPS URL，最长 2048 字节；`rate_limit_per_minute` 可选，范围 `0-4294967295`，`0` 表示不限制；`description` 可选，最长 512 字节。字段长度按 UTF-8 字节计算。
+- 请求参数：JSON 对象；`key` 为必填字符串且不可为空白或包含控制字符，最长 8192 字节（8 KiB）；`platform_url` 必填，仅允许带主机名且不含用户名、密码或片段的 HTTP/HTTPS URL，最长 2048 字节；`rate_limit_per_minute` 可选，范围 `0-4294967295`，`0` 表示不限制；`description` 可选，最长 512 字节。字段长度按 UTF-8 字节计算。
 - 响应格式：标准响应 envelope 中的 `data` 返回配置对象，例如 `{"id":1,"platform_url":"https://api.example.com","rate_limit_per_minute":60,"description":"漏洞情报查询","key_configured":true,"created_at":"2026-10-23T10:00:00+08:00","updated_at":"2026-10-23T10:00:00+08:00"}`；不返回 Key。
 - 错误码：`40001` 请求体或字段非法，`40101` 未登录，`40301` 非管理员，`50001` 加密或数据库操作失败。
 - 使用示例：
@@ -3471,7 +3482,7 @@ curl -X POST "http://127.0.0.1:8686/api/v1/third-party-api-keys" \
 ### 更新
 
 - 请求方法和路径：`PUT /api/v1/third-party-api-keys/{id}`
-- 请求参数：`id` 为必填正整数路径参数；JSON 中 `platform_url` 必填，限流和描述字段同新增；`key` 可省略或为 `null` 以保留原 Key，传入字符串时必须非空白、不含控制字符且最长 512 字节。更新按完整元信息替换处理；未提供的限流值重置为 `0`，未提供的描述重置为空字符串。
+- 请求参数：`id` 为必填正整数路径参数；JSON 中 `platform_url` 必填，限流和描述字段同新增；`key` 可省略或为 `null` 以保留原 Key，传入字符串时必须非空白、不含控制字符且最长 8192 字节（8 KiB，按 UTF-8 字节计算）。更新按完整元信息替换处理；未提供的限流值重置为 `0`，未提供的描述重置为空字符串。
 - 响应格式：标准响应 envelope 中的 `data` 返回更新后的配置对象，字段与新增响应相同；不返回 Key。
 - 错误码：`40001` ID、请求体或字段非法，`40101` 未登录，`40301` 非管理员，`40401` 记录不存在，`50001` 加密或数据库操作失败。
 - 使用示例：
@@ -4027,3 +4038,79 @@ curl -X POST -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:8686/api/v1/not
 真实飞书联调测试默认跳过，只有显式设置 MANSCAN_TEST_FEISHU_WEBHOOK 时发送一条卡片，不发起扫描：
 
     MANSCAN_TEST_FEISHU_WEBHOOK='<测试机器人完整地址>' go test ./server/internal/service -run '^TestNotificationFeishuLive$' -count=1 -v
+
+## SOC 漏洞发单
+
+- 请求方法和路径：`POST /api/v1/soc/vulnerabilities`
+- 鉴权：沿用登录 JWT，`Authorization: Bearer <access_token>`；登录用户可调用。
+- 用途：将前端填写的工单字段通过 JSON POST 发给 SOC 的 `/socAdmin/sec/secResponse/api/open/process/vuln/create`。不查询或填充漏洞资料、部门、时间、标题前缀，不创建本地队列，不修改本地漏洞状态。
+- Cookie：从 `manscan_third_party_api_keys` 中匹配 `platform_url` 为服务端固定 SOC 根地址的唯一记录，经现有 API Key 服务解密 `encrypted_key` 后作为 `Cookie` 请求头。固定地址见 `server/internal/service/soc_vulnerability_service.go` 的 `socPlatformURL`。兼容根地址省略末尾 `/` 及首尾空白，不接受其他域名、路径、端口或查询参数；匹配到多条记录、没有记录或无法解密均拒绝发送。平台配置的 `key` 应保存完整 Cookie 请求头的值，例如虚构的 `session=example-session; preference=example`，不含 `Cookie:` 前缀。不要将明文直接写入 `encrypted_key`。
+- 每次请求重新读取配置，更新 Cookie 后无须重启；应用该 API Key 的共享 `rate_limit_per_minute` 限流。单次操作（包含限流等待）最长 30 秒。启用标准 TLS 证书校验，禁止跟随重定向，无自动重试。
+
+请求为单个 JSON 对象，最大 4 MiB。不接受未知字段，包括前端指定的 `cookie`、目标 URL 或 API Key ID。字段名与 SOC 一致，使用下表的驼峰命名。标记为“否”的字段，省略或传 `null` 时不会发给 SOC；显式传入合法的 `0` 或空字符串时保留原值。下表的必填要求是本接口的基础校验，SOC 可能要求补充其他字段，其业务校验结果通过响应返回。所有文本长度上限按字符数校验。
+
+| 参数 | 类型 | 本接口必填 | 说明 |
+| --- | --- | --- | --- |
+| `title` | string | 是 | 标题，非纯空白，最多 512 字符；不追加前缀 |
+| `tag` | string | 否 | 工单标签，最多 64 字符，由前端填写 |
+| `source` | integer | 否 | 1 审计渗透、2 主机漏扫、3 Web 漏扫、4 SRC、5 众测平台、6 其他、8 组件扫描、9 代码安全扫描、10 SCA |
+| `level` | integer | 否 | 1 低危、2 中危、3 高危、4 严重 |
+| `type` | integer | 否 | 1 基础架构、2 系统运维、3 应用漏洞、4 业务安全、5 客户端漏洞、6 其他 |
+| `subType` | integer | 否 | 子类型，正整数，具体取值由 SOC 定义 |
+| `detail` | string | 是 | 漏洞详情，非纯空白，最多 262144 字符；按原文发送，不拼接 HTML |
+| `repairPlan` | string | 否 | 修复方案，最多 262144 字符 |
+| `findTime` | string | 否 | 发现时间，最多 64 字符，具体格式由 SOC 校验 |
+| `auditTime` | string | 否 | 审核时间，最多 64 字符，具体格式由 SOC 校验 |
+| `receiver` | string | 是 | 接收人账号，非纯空白，最多 256 字符 |
+| `receiverDepartment` | string | 否 | 接收部门，最多 512 字符，不自动查询 |
+| `knockerErp` | string | 否 | 知悉人，最多 2048 字符 |
+| `assetsInfo` | string | 否 | 资产信息，最多 65536 字符 |
+| `assetType` | string | 否 | 资产类型，最多 64 字符 |
+| `timeoutNotice` | integer | 否 | 0 关闭、1 开启超时提醒，不设置默认值 |
+| `riskSourceType` | string | 否 | 风险来源类型，最多 128 字符 |
+| `riskRatingInfo` | integer | 否 | 风险等级信息，1–4；不从 `level` 自动复制 |
+
+请求示例（账号、地址和工单内容均为虚构数据）：
+
+```bash
+curl -X POST 'http://127.0.0.1:8686/api/v1/soc/vulnerabilities' \
+  -H 'Authorization: Bearer <access_token>' \
+  -H 'Content-Type: application/json' \
+  -d '{
+    "title": "示例漏洞工单",
+    "tag": "上线后漏洞",
+    "source": 3,
+    "level": 3,
+    "type": 6,
+    "subType": 1,
+    "detail": "示例漏洞详情，由前端填写",
+    "repairPlan": "示例修复方案",
+    "findTime": "2026-12-10 10:00:00",
+    "auditTime": "2026-12-10 10:00:00",
+    "receiver": "fictional_owner",
+    "receiverDepartment": "示例部门",
+    "knockerErp": "fictional_observer",
+    "assetsInfo": "https://asset.example.test/",
+    "assetType": "其他",
+    "timeoutNotice": 0,
+    "riskSourceType": "",
+    "riskRatingInfo": 3
+  }'
+```
+
+响应格式：`{"code":0,"message":"success","data":{"status":<SOC整数状态>,"message":"<SOC业务消息>","data":<SOC整数结果或null>}}`。
+
+- 外层 `code=0` 仅表示收到 HTTP 2xx 且结构有效的 SOC 响应，**不能单独据此显示“发单成功”**。
+- `data.status`、`data.message`、`data.data` 保留 SOC 业务结果；非成功业务状态也原样返回，不改写为成功。创建成功时整数结果可供前端按 SOC 约定使用。
+- 现有 dray 代码只定义了这些响应字段，没有定义成功状态值，本接口不推测成功状态码。前端应按 SOC 的正式状态约定判断结果。消息应作为文本展示，不作为 HTML 执行。
+- 响应不包含 Cookie 或 API Key 配置；不记录请求正文、Cookie 或远端原始响应。
+
+错误码：
+
+| HTTP 状态 | `code` | 含义 |
+| --- | --- | --- |
+| 400 | 40001 | 必填项为空、类型/长度/枚举不合法、未知字段、多个 JSON 值或请求体过大；不会请求 SOC |
+| 401 | 40101 | 未登录或登录态无效 |
+| 503 | 50301 | Cookie 配置缺失、重复或解密失败；限流等待失败；SOC 401/403/重定向；网络错误、超时、非 2xx、非预期 JSON 或响应大于 1 MiB。具体原因见 `message` |
+
+网络错误、超时、响应异常等情况下，SOC 可能已经创建工单，本接口不会自动重试；再次提交前应先到 SOC 核实。该接口不做工单去重，重复提交可能产生多张工单。
