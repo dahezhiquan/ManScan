@@ -4043,11 +4043,12 @@ curl -X POST -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:8686/api/v1/not
 
 - 请求方法和路径：`POST /api/v1/soc/vulnerabilities`
 - 鉴权：沿用登录 JWT，`Authorization: Bearer <access_token>`；登录用户可调用。
-- 用途：将前端填写的工单字段通过 JSON POST 发给 SOC 的 `/socAdmin/sec/secResponse/api/open/process/vuln/create`。不查询或填充漏洞资料、部门、时间、标题前缀，不创建本地队列，不修改本地漏洞状态。
+- 用途：发单前按接收人账号查询 SOC 当前部门，再将工单字段通过 JSON POST 发给 SOC 的 `/socAdmin/sec/secResponse/api/open/process/vuln/create`。除接收部门外，不查询或填充漏洞资料、时间、标题前缀，不创建本地队列，不修改本地漏洞状态。
+- 部门查询：使用同一 Cookie 向固定路径 `/socAdmin/searchInfo` POST `{"receiver":"fictional_owner"}`。要求响应 `code=200`，且 `result` 中恰有一条 `username` 与去除首尾空白后的接收人账号完全一致（区分大小写）。取该条记录的 `organizationName`，去除首尾空白后写入 `receiverDepartment`，覆盖前端可能传入的旧值。部门不得为空、超过 512 字符或含控制字符；查询失败、无精确匹配或存在多个精确匹配时停止，不发送创建工单请求。员工查询的 `code=200` 不代表创建工单成功。
 - Cookie：从 `manscan_third_party_api_keys` 中匹配 `platform_url` 为服务端固定 SOC 根地址的唯一记录，经现有 API Key 服务解密 `encrypted_key` 后作为 `Cookie` 请求头。固定地址见 `server/internal/service/soc_vulnerability_service.go` 的 `socPlatformURL`。兼容根地址省略末尾 `/` 及首尾空白，不接受其他域名、路径、端口或查询参数；匹配到多条记录、没有记录或无法解密均拒绝发送。平台配置的 `key` 应保存完整 Cookie 请求头的值，例如虚构的 `session=example-session; preference=example`，不含 `Cookie:` 前缀。不要将明文直接写入 `encrypted_key`。
-- 每次请求重新读取配置，更新 Cookie 后无须重启；应用该 API Key 的共享 `rate_limit_per_minute` 限流。单次操作（包含限流等待）最长 30 秒。启用标准 TLS 证书校验，禁止跟随重定向，无自动重试。
+- 每次发单操作重新读取配置，更新 Cookie 后无须重启；部门查询和创建工单分别应用该 API Key 的共享 `rate_limit_per_minute` 限流。两次请求及限流等待共用 30 秒总超时。启用标准 TLS 证书校验，禁止跟随重定向；查询和创建均无自动重试。
 
-请求为单个 JSON 对象，最大 4 MiB。不接受未知字段，包括前端指定的 `cookie`、目标 URL 或 API Key ID。字段名与 SOC 一致，使用下表的驼峰命名。标记为“否”的字段，省略或传 `null` 时不会发给 SOC；显式传入合法的 `0` 或空字符串时保留原值。下表的必填要求是本接口的基础校验，SOC 可能要求补充其他字段，其业务校验结果通过响应返回。所有文本长度上限按字符数校验。
+请求为单个 JSON 对象，最大 4 MiB。不接受未知字段，包括前端指定的 `cookie`、目标 URL 或 API Key ID。字段名与 SOC 一致，使用下表的驼峰命名。除由服务端查询填充的 `receiverDepartment` 外，标记为“否”的字段省略或传 `null` 时不会发给 SOC；显式传入合法的 `0` 或空字符串时保留原值。下表的必填要求是本接口的基础校验，SOC 可能要求补充其他字段，其业务校验结果通过响应返回。所有文本长度上限按字符数校验。
 
 | 参数 | 类型 | 本接口必填 | 说明 |
 | --- | --- | --- | --- |
@@ -4061,8 +4062,8 @@ curl -X POST -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:8686/api/v1/not
 | `repairPlan` | string | 否 | 修复方案，最多 262144 字符 |
 | `findTime` | string | 否 | 发现时间，最多 64 字符，具体格式由 SOC 校验 |
 | `auditTime` | string | 否 | 审核时间，最多 64 字符，具体格式由 SOC 校验 |
-| `receiver` | string | 是 | 接收人账号，非纯空白，最多 256 字符 |
-| `receiverDepartment` | string | 否 | 接收部门，最多 512 字符，不自动查询 |
+| `receiver` | string | 是 | 接收人账号，非纯空白，最多 256 字符；去除首尾空白后用于部门查询和创建工单 |
+| `receiverDepartment` | string | 否 | 兼容旧请求的接收部门字段，最多 512 字符；前端应省略，服务端始终查询当前部门并覆盖传入值 |
 | `knockerErp` | string | 否 | 知悉人，最多 2048 字符 |
 | `assetsInfo` | string | 否 | 资产信息，最多 65536 字符 |
 | `assetType` | string | 否 | 资产类型，最多 64 字符 |
@@ -4088,7 +4089,6 @@ curl -X POST 'http://127.0.0.1:8686/api/v1/soc/vulnerabilities' \
     "findTime": "2026-12-10 10:00:00",
     "auditTime": "2026-12-10 10:00:00",
     "receiver": "fictional_owner",
-    "receiverDepartment": "示例部门",
     "knockerErp": "fictional_observer",
     "assetsInfo": "https://asset.example.test/",
     "assetType": "其他",
@@ -4111,6 +4111,6 @@ curl -X POST 'http://127.0.0.1:8686/api/v1/soc/vulnerabilities' \
 | --- | --- | --- |
 | 400 | 40001 | 必填项为空、类型/长度/枚举不合法、未知字段、多个 JSON 值或请求体过大；不会请求 SOC |
 | 401 | 40101 | 未登录或登录态无效 |
-| 503 | 50301 | Cookie 配置缺失、重复或解密失败；限流等待失败；SOC 401/403/重定向；网络错误、超时、非 2xx、非预期 JSON 或响应大于 1 MiB。具体原因见 `message` |
+| 503 | 50301 | Cookie 配置缺失、重复或解密失败；限流等待失败；SOC 401/403/重定向；网络错误、超时、非 2xx、非预期 JSON 或响应大于 1 MiB；部门查询业务码非 200、员工未唯一精确匹配、部门为空或无效。具体原因见 `message` |
 
-网络错误、超时、响应异常等情况下，SOC 可能已经创建工单，本接口不会自动重试；再次提交前应先到 SOC 核实。该接口不做工单去重，重复提交可能产生多张工单。
+部门查询阶段失败时，本次未发送创建工单请求。创建工单阶段发生网络错误、超时、响应异常等情况时，SOC 可能已经创建工单，本接口不会自动重试；再次提交前应先到 SOC 核实。该接口不做工单去重，重复提交可能产生多张工单。
