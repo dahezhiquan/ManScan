@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	monitorSampleInterval = 10 * time.Second
+	monitorSampleInterval = time.Minute
 	monitorRetention      = 7 * 24 * time.Hour
 )
 

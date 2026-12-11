@@ -84,7 +84,7 @@ func (r *monitorHistoryFixture) locked(fn func()) {
 	fn()
 }
 
-func TestMonitorHistoryTenSecondSamplingAndRecovery(t *testing.T) {
+func TestMonitorHistoryMinuteSamplingAndRecovery(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		repo := &monitorHistoryFixture{}
 		svc := historyServiceFixture(repo)
@@ -102,22 +102,22 @@ func TestMonitorHistoryTenSecondSamplingAndRecovery(t *testing.T) {
 		if err != nil || len(first.Items) != 9 {
 			t.Fatalf("snapshot=%+v err=%v", first, err)
 		}
-		time.Sleep(9 * time.Second)
+		time.Sleep(59 * time.Second)
 		synctest.Wait()
 		repo.locked(func() {
 			if repo.writes != 1 {
-				t.Fatal("sampled before 10 seconds")
+				t.Fatal("sampled before one minute")
 			}
 		})
 		time.Sleep(time.Second)
 		synctest.Wait()
 		repo.locked(func() {
-			if repo.writes != 2 || repo.rows[1].CollectedAt.Sub(repo.rows[0].CollectedAt) != 10*time.Second {
+			if repo.writes != 2 || repo.rows[1].CollectedAt.Sub(repo.rows[0].CollectedAt) != time.Minute {
 				t.Fatal("incorrect sampling interval")
 			}
 			repo.failWrite = true
 		})
-		time.Sleep(10 * time.Second)
+		time.Sleep(time.Minute)
 		synctest.Wait()
 		latest, err := svc.List(ctx)
 		repo.locked(func() {
@@ -126,10 +126,10 @@ func TestMonitorHistoryTenSecondSamplingAndRecovery(t *testing.T) {
 			}
 			repo.failWrite = false
 		})
-		time.Sleep(40 * time.Second)
+		time.Sleep(4 * time.Minute)
 		synctest.Wait()
 		repo.locked(func() {
-			if repo.writes != 7 || len(repo.rows) != 6 || repo.cleanups != 2 {
+			if repo.writes != 7 || len(repo.rows) != 6 || repo.cleanups != 7 {
 				t.Fatalf("writes=%d saved=%d cleanups=%d", repo.writes, len(repo.rows), repo.cleanups)
 			}
 			if !repo.cutoff.Equal(time.Now().Add(-7 * 24 * time.Hour)) {
