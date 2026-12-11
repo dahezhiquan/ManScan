@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"ManScan/server/internal/model/dto"
+	"ManScan/server/internal/pkg/monitoring"
 )
 
 // FeishuSender sends pre-rendered cards to validated Feishu bot endpoints.
@@ -27,11 +28,11 @@ type FeishuSender interface {
 type feishuSender struct{ client *http.Client }
 
 // NewFeishuSender restricts destinations, DNS results, redirects and response sizes.
-func NewFeishuSender() FeishuSender {
+func NewFeishuSender(observers ...*monitoring.Dependencies) FeishuSender {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.Proxy = nil
 	transport.DialContext = dialFeishu
-	return &feishuSender{client: &http.Client{Transport: transport, Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
+	return &feishuSender{client: &http.Client{Transport: monitoring.ObserveTransport(observers, "feishu", transport), Timeout: 10 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
 var feishuWebhookPath = regexp.MustCompile("^/open-apis/bot/v2/hook/[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$")

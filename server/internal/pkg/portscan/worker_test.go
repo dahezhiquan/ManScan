@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"ManScan/server/internal/model/dto"
+	"ManScan/server/internal/pkg/monitoring"
 	"github.com/projectdiscovery/uncover/sources/agent/shodanidb"
 )
 
@@ -69,18 +70,27 @@ func TestPortScanWorkerDiscoveryProgress(t *testing.T) {
 	s := &workerScanner{executable: executable}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
+	registry := monitoring.NewProcesses()
+	ctx = monitoring.WithTask(ctx, registry, 77)
 	var order []string
 	var events []DiscoveryProgress
 	report, err := s.Scan(ctx, dto.PortScanConfig{Enabled: true, HostDiscovery: true}, []string{"192.0.2.1", "192.0.2.2"}, nil, func(Finding) error {
 		order = append(order, "finding")
 		return nil
 	}, func(p DiscoveryProgress) error {
+		registered := registry.Snapshot()
+		if len(registered) != 1 || registered[0].TaskID != 77 || registered[0].Phase != "port_scan" {
+			t.Fatal("worker not registered for monitoring")
+		}
 		order = append(order, "discovery")
 		events = append(events, p)
 		return nil
 	})
 	if err != nil || report.Targets != 2 {
 		t.Fatalf("report=%+v error=%v", report, err)
+	}
+	if len(registry.Snapshot()) != 0 {
+		t.Fatal("completed worker still registered")
 	}
 	if !reflect.DeepEqual(order, []string{"discovery", "discovery", "finding"}) || !reflect.DeepEqual(events, []DiscoveryProgress{{Targets: 2}, {Completed: true, Targets: 2, Alive: 1, Excluded: 1}}) {
 		t.Fatalf("events=%+v order=%v", events, order)
@@ -89,5 +99,8 @@ func TestPortScanWorkerDiscoveryProgress(t *testing.T) {
 	_, err = s.Scan(ctx, dto.PortScanConfig{Enabled: true}, []string{"192.0.2.1"}, nil, func(Finding) error { t.Error("finding delivered after callback failure"); return nil }, func(DiscoveryProgress) error { return failure })
 	if !errors.Is(err, failure) {
 		t.Fatalf("callback error=%v", err)
+	}
+	if len(registry.Snapshot()) != 0 {
+		t.Fatal("failed worker still registered")
 	}
 }

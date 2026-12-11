@@ -3,11 +3,14 @@ package app
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"ManScan/server/config"
@@ -16,6 +19,7 @@ import (
 	"ManScan/server/internal/model/entity"
 	authpkg "ManScan/server/internal/pkg/auth"
 	"ManScan/server/internal/pkg/logx"
+	"ManScan/server/internal/pkg/monitoring"
 	"ManScan/server/internal/pkg/portscan"
 	"ManScan/server/internal/pkg/secretbox"
 	"ManScan/server/internal/repository"
@@ -28,6 +32,8 @@ import (
 )
 
 func Run() error {
+	startedAt := time.Now()
+	dependencyMetrics := monitoring.NewDependencies()
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -104,7 +110,7 @@ func Run() error {
 		return fmt.Errorf("注册 EIP 禁扫同步定时任务处理器失败: %w", err)
 	}
 	vulnerabilityAlerts := service.NewVulnerabilityAlertService(vulnerabilityIntelligenceRepository,
-		repository.NewVulnerabilityAlertRepository(cfg.RootDir), thirdPartyAPIKeyService, apiKeyRateLimiter)
+		repository.NewVulnerabilityAlertRepository(cfg.RootDir), thirdPartyAPIKeyService, apiKeyRateLimiter, dependencyMetrics)
 	if err := jobHandlerRegistry.Register(jobhandlers.NewCVEFileNamesHandler(cfg.RootDir, thirdPartyAPIKeyService, apiKeyRateLimiter)); err != nil {
 		return fmt.Errorf("注册 CVE 文件名定时任务处理器失败: %w", err)
 	}
@@ -137,7 +143,7 @@ func Run() error {
 	if migrationErr != nil {
 		return fmt.Errorf("初始化通知配置表失败: %w", migrationErr)
 	}
-	notificationService := service.NewNotificationService(notificationRepository, templateRepository, service.NewFeishuSender(), logger, cfg.Notification.PublicURL)
+	notificationService := service.NewNotificationService(notificationRepository, templateRepository, service.NewFeishuSender(dependencyMetrics), logger, cfg.Notification.PublicURL)
 	portScanner, err := portscan.NewWorkerScanner()
 	if err != nil {
 		return fmt.Errorf("初始化端口扫描执行器失败: %w", err)
@@ -163,7 +169,7 @@ func Run() error {
 			return fmt.Errorf("生成本地模型网关凭据失败: %w", err)
 		}
 		localToken := hex.EncodeToString(tokenBytes[:])
-		gateway, err := service.NewAIForceClaudeGateway(cfg.AI.Model, cfg.AI.UUAPID, localToken, cfg.AI.PlatformHost, thirdPartyAPIKeyRepository, apiKeyBox)
+		gateway, err := service.NewAIForceClaudeGateway(cfg.AI.Model, cfg.AI.UUAPID, localToken, cfg.AI.PlatformHost, thirdPartyAPIKeyRepository, apiKeyBox, dependencyMetrics)
 		if err != nil {
 			return fmt.Errorf("初始化 AI Force 本地协议适配器失败: %w", err)
 		}
@@ -210,6 +216,29 @@ func Run() error {
 	}
 	attackPathTaskService := service.NewAttackPathTaskService(attackPathTaskRepository, attackPathProcessor, logger, cfg.RootDir)
 
+	processSource, ok := scanTaskService.(interface{ MonitorProcesses() *monitoring.Processes })
+	if !ok {
+		return fmt.Errorf("扫描服务未提供进程监控能力")
+	}
+	monitorHistoryRepository := repository.NewMonitorHistoryRepository(db)
+	// A stable override preserves identity when a container hostname or deployment path changes.
+	monitorIdentity := strings.TrimSpace(os.Getenv("MONITOR_INSTANCE_ID"))
+	if monitorIdentity == "" {
+		hostname, hostErr := os.Hostname()
+		if hostErr != nil {
+			return fmt.Errorf("获取监控实例标识失败: %w", hostErr)
+		}
+		monitorIdentity = hostname + "\x00" + cfg.RootDir + "\x00" + cfg.Address
+	}
+	monitorInstanceID := fmt.Sprintf("%x", sha256.Sum256([]byte(monitorIdentity)))
+	monitorService := service.NewMonitorMetricService(filepath.Join(cfg.RootDir, "data"), service.MonitorOptions{
+		StartedAt: startedAt, Dependencies: dependencyMetrics, Repository: repository.NewMonitorRepository(db),
+		Processes: processSource.MonitorProcesses(), History: monitorHistoryRepository, InstanceID: monitorInstanceID, Logger: logger,
+	})
+	monitorRunner, ok := monitorService.(service.MonitorMetricRunner)
+	if !ok {
+		return fmt.Errorf("监控服务未提供后台采样能力")
+	}
 	router := api.NewRouter(
 		logger,
 		handler.NewAuthHandler(authService),
@@ -227,11 +256,13 @@ func Run() error {
 		handler.NewAttackPathTaskHandler(attackPathTaskService),
 		handler.NewNotificationHandler(notificationService, logger),
 		handler.NewDocDocumentHandler(docDocumentService),
-		handler.NewSOCVulnerabilityHandler(service.NewSOCVulnerabilityService(thirdPartyAPIKeyService, apiKeyRateLimiter), logger),
+		handler.NewSOCVulnerabilityHandler(service.NewSOCVulnerabilityService(thirdPartyAPIKeyService, apiKeyRateLimiter, dependencyMetrics), logger),
+		handler.NewMonitorMetricHandler(monitorService),
 		handler.NewScheduledJobHandler(scheduledJobService),
 	)
 	workerContext, stopWorkers := context.WithCancel(context.Background())
 	defer stopWorkers()
+	go monitorRunner.Run(workerContext)
 	go attackPathTaskService.Run(workerContext)
 	go notificationService.Run(workerContext)
 	if err := schedulerManager.Start(context.Background()); err != nil {

@@ -4045,8 +4045,21 @@ curl -X POST -H "Authorization: Bearer $TOKEN" 'http://127.0.0.1:8686/api/v1/not
 - 鉴权：沿用登录 JWT，`Authorization: Bearer <access_token>`；登录用户可调用。
 - 用途：发单前按接收人账号查询 SOC 当前部门，再将工单字段通过 JSON POST 发给 SOC 的 `/socAdmin/sec/secResponse/api/open/process/vuln/create`。除接收部门外，不查询或填充漏洞资料、时间、标题前缀，不创建本地队列，不修改本地漏洞状态。
 - 部门查询：使用同一 Cookie 向固定路径 `/socAdmin/searchInfo` POST `{"receiver":"fictional_owner"}`。要求响应 `code=200`，且 `result` 中恰有一条 `username` 与去除首尾空白后的接收人账号完全一致（区分大小写）。取该条记录的 `organizationName`，去除首尾空白后写入 `receiverDepartment`，覆盖前端可能传入的旧值。部门不得为空、超过 512 字符或含控制字符；查询失败、无精确匹配或存在多个精确匹配时停止，不发送创建工单请求。员工查询的 `code=200` 不代表创建工单成功。
-- Cookie：从 `manscan_third_party_api_keys` 中匹配 `platform_url` 为服务端固定 SOC 根地址的唯一记录，经现有 API Key 服务解密 `encrypted_key` 后作为 `Cookie` 请求头。固定地址见 `server/internal/service/soc_vulnerability_service.go` 的 `socPlatformURL`。兼容根地址省略末尾 `/` 及首尾空白，不接受其他域名、路径、端口或查询参数；匹配到多条记录、没有记录或无法解密均拒绝发送。平台配置的 `key` 应保存完整 Cookie 请求头的值，例如虚构的 `session=example-session; preference=example`，不含 `Cookie:` 前缀。不要将明文直接写入 `encrypted_key`。
-- 每次发单操作重新读取配置，更新 Cookie 后无须重启；部门查询和创建工单分别应用该 API Key 的共享 `rate_limit_per_minute` 限流。两次请求及限流等待共用 30 秒总超时。启用标准 TLS 证书校验，禁止跟随重定向；查询和创建均无自动重试。
+- Cookie：从 `manscan_third_party_api_keys` 中匹配 `platform_url` 为服务端固定 SOC 根地址的唯一记录，经现有 API Key 服务解密 `encrypted_key` 后作为 `Cookie` 请求头。Cookie 匹配及部门查询、创建工单均使用固定 HTTP 根地址，见 `server/internal/service/soc_vulnerability_service.go` 的 `socPlatformURL`；不再匹配 HTTPS 配置，也不自动回退到 HTTPS。已有 HTTPS 平台配置需通过 API Key 管理将平台地址改为对应 HTTP 根地址。兼容根地址省略末尾 `/` 及首尾空白，不接受其他域名、路径、端口或查询参数；匹配到多条记录、没有记录或无法解密均拒绝发送。平台配置的 `key` 应保存完整 Cookie 请求头的值，例如虚构的 `session=example-session; preference=example`，不含 `Cookie:` 前缀。不要将明文直接写入 `encrypted_key`。
+- 每次发单操作重新读取配置，更新 Cookie 后无须重启；部门查询和创建工单分别应用该 API Key 的共享 `rate_limit_per_minute` 限流。两次请求及限流等待共用 30 秒总超时。按当前部署要求使用 HTTP，Cookie、员工查询参数和漏洞内容通过明文传输。禁止跟随重定向；查询和创建均无自动重试。
+
+线上与本地表现不一致时，应先检查服务进程所在主机/容器的内网 DNS、HTTP 80 端口访问、网络出口、代理环境变量，以及两套环境的平台配置和 Cookie 是否一致。`SOC 接收人部门查询失败，本次未发单` 表示员工查询阶段失败，尚未发送创建请求，不能仅凭该提示认定 Cookie 过期。
+
+失败日志 `SOC vulnerability request failed` 提供以下诊断字段，不记录 Cookie、员工信息、请求/响应正文或底层异常原文；接口错误码和响应格式不变：
+
+| 日志字段 | 含义 |
+| --- | --- |
+| `stage` | `cookie` 配置读取、`receiver_lookup` 员工查询、`create` 创建工单 |
+| `reason` | `platform_not_found`/`duplicate_platform` 平台记录缺失/重复；`read_key_failed` 密钥读取或解密失败；`dns` 解析失败；`timeout` 超时；`tls_certificate` 证书验证失败；`connection` 网络连接错误；`authentication_or_redirect` HTTP 401/403/3xx；`http_status` 其他非 2xx；`invalid_json` 非法 JSON；`response_field_type` 字段类型不符；`missing_code`/`missing_result` 员工响应缺少字段；`business_rejected` 员工查询业务状态不符合要求；`employee_match_count` 员工未唯一精确匹配；`invalid_department` 部门无效 |
+| `http_status` | HTTP 错误或响应读取异常时记录实际状态；`0` 表示该错误未附带 HTTP 状态，不能据此判断是否收到响应 |
+| `soc_code` | 员工查询的非预期业务状态值，其余情况为 `null`；不等同于 HTTP 状态 |
+
+例如 `stage=receiver_lookup, reason=connection` 应检查线上容器到 HTTP 80 端口的连通性；`reason=business_rejected, soc_code=0` 表示已收到并解析 JSON，但不符合当前要求的 `code=200`，应核对 SOC 接口契约。不要通过禁用 TLS 证书校验或跳过员工校验规避错误。
 
 请求为单个 JSON 对象，最大 4 MiB。不接受未知字段，包括前端指定的 `cookie`、目标 URL 或 API Key ID。字段名与 SOC 一致，使用下表的驼峰命名。除由服务端查询填充的 `receiverDepartment` 外，标记为“否”的字段省略或传 `null` 时不会发给 SOC；显式传入合法的 `0` 或空字符串时保留原值。下表的必填要求是本接口的基础校验，SOC 可能要求补充其他字段，其业务校验结果通过响应返回。所有文本长度上限按字符数校验。
 
@@ -4114,3 +4127,204 @@ curl -X POST 'http://127.0.0.1:8686/api/v1/soc/vulnerabilities' \
 | 503 | 50301 | Cookie 配置缺失、重复或解密失败；限流等待失败；SOC 401/403/重定向；网络错误、超时、非 2xx、非预期 JSON 或响应大于 1 MiB；部门查询业务码非 200、员工未唯一精确匹配、部门为空或无效。具体原因见 `message` |
 
 部门查询阶段失败时，本次未发送创建工单请求。创建工单阶段发生网络错误、超时、响应异常等情况时，SOC 可能已经创建工单，本接口不会自动重试；再次提交前应先到 SOC 核实。该接口不做工单去重，重复提交可能产生多张工单。
+
+## 主机监控指标列表
+
+- 请求方法和路径：`GET /api/v1/monitor/metrics`
+- 鉴权：登录 JWT，`Authorization: Bearer <access_token>`；登录用户可调用。
+- 请求参数：无；不支持指定远程主机、路径、历史时间或分页。
+- 范围：当前 ManScan 服务实例可见的系统资源、由该实例启动的扫描子进程及外部请求。在容器中不保证等同于物理宿主机或 cgroup 配额，多实例结果不合并。
+- 九类指标后台每 10 秒采集并将完整快照写入数据库；扫描数据占用由独立工作协程每 10 秒统计，快照使用最近完成的占用结果。接口读取最新快照，首次采样完成前会按需读取内存和存储容量，不触发历史写入。历史保留最近 7 天；服务重启后依赖累计调用统计重新开始，已有历史仍可查询。
+- 响应带 `Cache-Control: no-store`，建议前端每 10 秒刷新。操作系统采集或文件系统阻塞可能延长采样周期，应结合 `sampled_at` 判断新鲜度。速率按照实际采样间隔计算。
+
+公共响应结构：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `code` / `message` | integer / string | 统一响应，成功为 `0` / `success` |
+| `data.collected_at` | string | 最近一次组装快照的 UTC RFC3339 时间，不表示所有指标同时采样 |
+| `data.items` | array | 九项指标列表，前端应按 `key` 查找 |
+| `items[].key` / `name` | string | 指标标识及展示名称，见下表 |
+| `items[].unit` | string | `bytes`、`percent`、`bytes/second` 或 `mixed` |
+| `items[].status` | string | `ok` 正常、`warming_up` 等待样本、`partial` 部分可用、`unavailable` 无法采集 |
+| `items[].message` | string | 正常为空，其他状态为不含底层敏感信息的提示 |
+| `items[].sampled_at` | string，可省略 | 后台快照时间；初次未采样及不可用时可无此字段。内存和存储使用外层时间 |
+| `items[].total` / `used` / `available` | integer/null | 内存及存储容量，单位字节；其他指标及容量采集失败时为 null |
+| `items[].used_percent` | number/null | 内存及存储 `used / total × 100`，四舍五入两位；其他项为 null |
+| `items[].details` | object/array，可省略 | 新增七类指标的具体数据，见下文；未采集或不可用时可无此字段 |
+
+| key | name | unit | details 类型 |
+| --- | --- | --- | --- |
+| `host_memory` | 主机内存 | bytes | 无 |
+| `host_storage` | 主机存储 | bytes | 无 |
+| `host_cpu` | CPU | percent | object |
+| `host_network` | 网络流量 | bytes/second | array |
+| `host_disk_io` | 磁盘 I/O | mixed | array |
+| `scan_processes` | 扫描子进程 | mixed | object |
+| `scan_data_usage` | 扫描数据占用 | bytes | array |
+| `service_runtime` | 服务运行状态 | mixed | object |
+| `external_dependencies` | 外部依赖 | mixed | object |
+
+### 内存及存储容量
+
+内存 `used = total - available`，可用内存包含系统可回收缓存。存储采集项目根目录下 `data` 所在文件系统的整体容量，不是目录大小，也不是所有磁盘之和。目录不存在或不可访问时存储项不可用。文件系统存在预留空间时 `used + available` 可小于 `total`。
+
+### CPU
+
+`details` 字段：`logical_cores`（integer，逻辑核心数）、`used_percent`（number/null，所有核心合计归一到 0–100）、`cores`（array，每项包含 `name` string 和 `used_percent` number/null）。基于连续两次 CPU 累计时间差计算，idle 和 iowait 不计入忙碌时间，不重复计入 guest 时间。首个样本、核心变化或计数器重置时相应百分比为 null，整体状态为 `warming_up`。
+
+### 网络流量
+
+`details` 按网卡名称排序，包含所有可见网卡（含回环和虚拟网卡），不汇总，以免重复计数。每项字段：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `name` | string | 网卡名，不包含 IP/MAC |
+| `bytes_sent` / `bytes_received` | integer | 系统累计发送/接收字节 |
+| `send_bytes_per_second` / `receive_bytes_per_second` | number/null | 相邻样本字节差除以实际秒数 |
+| `errors_in` / `errors_out` | integer | 系统累计收/发错误包数 |
+| `drops_in` / `drops_out` | integer | 系统累计收/发丢包数 |
+
+首个样本、新出现网卡、计数器回退时速率为 null，累计计数仍可用。采集失败后下一次先重新建立基线。
+
+### 磁盘 I/O
+
+`details` 按设备名排序，每项包含：
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `name` | string | 操作系统设备标识 |
+| `read_bytes` / `write_bytes` | integer | 系统累计读/写字节 |
+| `read_bytes_per_second` / `write_bytes_per_second` | number/null | 区间读/写吞吐字节每秒 |
+| `read_iops` / `write_iops` | number/null | 区间读/写操作次数每秒 |
+| `read_latency_ms` / `write_latency_ms` | number/null | Linux 下区间累计读/写耗时增量除以操作数增量，单位毫秒；无操作、计数器回退或非 Linux 时为 null |
+
+首个样本及新设备的速率为 null。无设备或系统不支持时为 `unavailable`。物理磁盘、分区、逻辑设备可能重叠，不应直接累加所有设备，也不保证等同于 `data` 所在磁盘。
+
+### 扫描数据占用
+
+`details` 每项为 `key`（string）、`source`（`filesystem` 或 `database`）、`bytes`（integer）、`files`（integer，文件数或截图记录数）、`status`（`ok`/`partial`/`unavailable`）。
+
+| key | 来源和口径 |
+| --- | --- |
+| `logs` | `data/runtime` 内 `.log`、`.jsonl`、`.zip` 文件的逻辑大小 |
+| `responses` | `data/responses` 下的原始响应及归档文件 |
+| `runtime` | `data/runtime` 内除上述日志/归档外的运行态文件 |
+| `cache` | `data/cache` 和 `data/attack-path-cache` |
+| `temporary` | `data/tmp` |
+| `other` | `data` 下其他普通文件 |
+| `screenshots` | 数据库截图表的 `image_size` 合计和记录数；原始图片字节，不是 base64 大小或 MySQL 物理占用 |
+
+目录遍历不读取文件正文、不跟随符号链接，只统计普通文件逻辑长度；稀疏文件、硬链接、压缩、文件系统开销可能导致与磁盘实际占用不同。各文件系统分类互斥。每轮最多遍历 100 万条目，合作式时间预算 8 秒（阻塞的系统调用无法强制中止）；超预算、权限错误或并发文件变动时返回部分结果，`partial` 字节是已统计部分，不能当作完整值。根目录无法打开时分类标记 `unavailable`。截图查询失败单独标记不可用，不回传 SQL 或图片内容。缺少文件的正常分类为 0。
+
+### 服务运行状态
+
+`details`：`pid`（integer）、`started_at`（UTC RFC3339，服务 Run 初始化时间）、`uptime_seconds`（number）、`version`（Go 构建版本，开发构建可能为 `(devel)`/`unknown`）、`revision`（构建内嵌 VCS 提交标识，可能为空）、`modified`（boolean，构建时工作区是否修改）、`go_version`、`os`、`architecture`（string）。读取快照不意味着数据库或全部依赖健康。
+
+### 扫描子进程
+
+`details`：`count`（integer，当前登记进程总数）、`truncated`（boolean）、`items`（array，按 PID 排序，最多 256 项）。只统计本实例明确启动登记的主扫描 `scan`、主动指纹 `fingerprint`、端口扫描 `port_scan` 工作进程，不按进程名扫描整台主机，不包含 Chrome 等孙进程及外部手工启动的扫描器。开发环境使用 `go run` 时可能显示启动器的资源，部署使用编译后二进制可直接反映扫描器。
+
+每项：`pid`、`task_id`（integer）、`phase`（上述 string）、`started_at`（UTC RFC3339）、`runtime_seconds`（number）、`cpu_percent`（number/null）、`rss_bytes`（integer/null）、`status`（`ok`/`unavailable`）。CPU 为区间进程用户态和内核态 CPU 秒数占墙钟秒数的百分比，单核满载为 100，多核可超过 100；首样本为 null。RSS 为当前驻留内存。通过创建时间和父 PID 验证进程身份；进程已退出、权限不足、身份不匹配时数值不可用。生命周期结束会撤销登记，最多一个采样周期后反映到快照。
+
+### 外部依赖
+
+`details.items` 固定包含 `soc`、`feishu`、`vulnerability_alert`、`ai_force`。只被动记录这些服务真实发出的 HTTP 调用，不发健康探测、通知或测试工单；没有请求时为 `unobserved`，不意味着服务健康或已配置。不包含漏洞情报抓取器等其他外部调用。
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `name` | string | 固定依赖标识 |
+| `status` | string | 最近完成请求的 `ok`/`failed`，从未完成为 `unobserved` |
+| `requests` / `failures` | integer | 本进程启动以来已完成请求数/失败数 |
+| `in_flight` | integer | 已发起但尚未结束的请求数 |
+| `failure_percent` | number | `failures / requests × 100`，无请求为 0 |
+| `average_duration_ms` | number | 已完成请求平均耗时，毫秒，无请求为 0 |
+| `last_duration_ms` | number/null | 最近完成请求耗时，含响应体读取直至关闭，不含调用前限流等待 |
+| `last_http_status` | integer/null | 最近完成请求 HTTP 状态；传输失败为 0，无记录为 null |
+| `last_completed_at` / `last_success_at` | string/null | 最近完成/最近 HTTP 层成功时间 |
+
+传输或响应体读取/关闭出错，以及非 2xx 状态均计失败。**HTTP 2xx 即使业务拒绝也可能计为 HTTP 层成功**，不能据此判断 SOC 发单或消息投递成功。SOC 查询部门和创建工单分别计一次请求；调用前配置、参数或限流失败不会产生 HTTP 计数。沿用各客户端原来的 TLS、代理、目标校验和重定向策略。聚合数据不包含 URL、Cookie、令牌、请求/响应正文和原始异常。
+
+### 使用示例与错误码
+
+```bash
+curl 'http://127.0.0.1:8686/api/v1/monitor/metrics' \
+  -H 'Authorization: Bearer <access_token>'
+```
+
+以下为响应片段，展示内存和 CPU 的结构；实际 `items` 包含九项，容量为虚构示例：
+
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "collected_at": "2026-12-11T02:00:05Z",
+    "items": [
+      {"key":"host_memory","name":"主机内存","unit":"bytes","status":"ok","message":"","total":8589934592,"used":4294967296,"available":4294967296,"used_percent":50},
+      {"key":"host_cpu","name":"CPU","unit":"percent","status":"ok","message":"","total":null,"used":null,"available":null,"used_percent":null,"sampled_at":"2026-12-11T02:00:05Z","details":{"logical_cores":2,"used_percent":37.5,"cores":[{"name":"cpu0","used_percent":25},{"name":"cpu1","used_percent":50}]}}
+    ]
+  }
+}
+```
+
+| HTTP 状态 | `code` | 说明 |
+| --- | --- | --- |
+| 401 | 40101 | 未登录或登录态无效 |
+| 500 | 50001 | 登录鉴权服务异常 |
+| 503 | 50301 | 请求取消或监控服务无法提供结果，`message` 为“获取监控指标失败，请稍后重试”，`data` 为 null |
+
+单项不可用不会导致整个接口失败，前端应检查每项 `status`、时间及 null 字段。服务运行状态等可用时，即使内存和磁盘同时失败也返回 HTTP 200 的列表。
+
+
+### 历史存储与部署
+
+- 数据库表：`manscan_monitor_metric_snapshots`，使用服务已有的 MySQL。每个实例每轮写入一条包含九类指标的 JSON 快照，字段为 `id`、`instance_id`、`collected_at` 和 `payload`，按实例/时间及过期时间建立索引。部署前在应用数据库中手动执行 [建表 SQL](../docs/SQL/create_manscan_monitor_metric_snapshots.sql)，服务启动不会自动创建此表。未建表时历史写入和清理会失败并记录日志，历史查询返回 503；最新指标仍可读取。
+- 启动立即采样，之后每 10 秒采样；正常运行约 8,640 条/天、60,480 条/7 天/实例。实际存储量取决于 CPU 核心、网卡、设备和扫描子进程数量及数据库开销。
+- 内存仅保留最新快照和计算速率所需的上次计数器，不累积历史。数据库写入失败时最新指标仍可读取，记录固定错误日志并在下轮继续保存新样本；不缓存或补写失败样本，历史中会出现缺口。
+- 保留窗口为最近 7 × 24 小时。启动及每分钟分批清理过期记录（包括已停止实例的数据），每批最多 1,000 条，每轮最多 100 批并设置 15 秒超时。正常清理有约一分钟延迟；服务停止、数据库故障或积压时物理删除可能更晚。历史接口始终过滤 7 天以前的数据。
+- 可选环境变量 `MONITOR_INSTANCE_ID`：实例的稳定唯一名称，例如 `scanner-node-a`。存储和响应中使用其 SHA-256 摘要。未设置时从主机名、项目根目录及服务监听地址派生；同一部署重启保持一致。容器重建或部署路径变化时建议显式设置，多个实例必须设置不同值。历史查询只返回处理请求实例的记录，多实例部署应使用粘性路由或直接访问对应实例。
+- 采集和写库使用超时，资源慢调用可能延长实际周期；不并发堆积采集任务。扫描占用统计独立进行，单轮预算 8 秒；请根据每项 `sampled_at` 判断实际时间，首次快照可能仍显示 `warming_up`。不会回填部署前的历史。
+
+### 查询监控历史
+
+- 方法及路径：`GET /api/v1/monitor/metrics/history`
+- 鉴权：同最新指标接口，要求登录 JWT；登录用户可查看当前实例的监控历史。
+- 响应头：`Cache-Control: no-store`。
+
+| 请求参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `start_time` | string | 否 | RFC3339 时间（带时区），包含此时间；默认当前时间前 7 天，早于保留窗口的部分自动截断 |
+| `end_time` | string | 否 | RFC3339 时间（带时区），不包含此时间；默认当前时间，未来时间自动截断；原始 start 必须早于 end |
+| `limit` | integer | 否 | 每页快照数，默认 60，范围 1–100 |
+| `cursor` | string | 否 | 上一页的 `next_cursor`，首次省略；正整数形式的游标，与原时间条件一起传入 |
+
+返回按入库 ID 倒序排列（通常为采集时间倒序），使用游标分页，无全量 count 查询。建议翻页固定 `start_time` / `end_time`。过期窗口始终随当前时间推进，翻页期间已过期的记录不会返回。
+
+| 响应字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `code` / `message` | integer / string | 成功为 `0` / `success` |
+| `data.instance_id` | string | 当前实例的稳定摘要标识 |
+| `data.items` | array | 快照列表；每项包含 `collected_at` 和九项 `items`，字段与最新指标接口一致；空历史返回 `[]` |
+| `data.next_cursor` | string | 有下一页时非空，末页为空字符串 |
+
+```bash
+curl --get 'http://127.0.0.1:8686/api/v1/monitor/metrics/history' \
+  -H 'Authorization: Bearer <access_token>' \
+  --data-urlencode 'start_time=2026-12-11T00:00:00Z' \
+  --data-urlencode 'end_time=2026-12-11T01:00:00Z' \
+  --data-urlencode 'limit=60'
+```
+
+尚无历史时响应示例（实例标识为虚构摘要）：
+
+```json
+{"code":0,"message":"success","data":{"instance_id":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","items":[],"next_cursor":""}}
+```
+
+| HTTP 状态 | code | 说明 |
+| --- | --- | --- |
+| 400 | 40001 | 参数格式、时间顺序、分页限制或游标不合法 |
+| 401 | 40101 | 未登录或登录态无效 |
+| 500 | 50001 | 登录鉴权服务异常 |
+| 503 | 50301 | 历史读取失败、数据库不可用或请求取消；提示“获取监控历史失败，请稍后重试”，不暴露 SQL 或底层错误 |

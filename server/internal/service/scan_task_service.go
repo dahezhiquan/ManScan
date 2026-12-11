@@ -22,6 +22,7 @@ import (
 	"ManScan/server/internal/model/dto"
 	"ManScan/server/internal/model/entity"
 	"ManScan/server/internal/pkg/logx"
+	"ManScan/server/internal/pkg/monitoring"
 	"ManScan/server/internal/pkg/portscan"
 	"ManScan/server/internal/pkg/scanruntime"
 	"ManScan/server/internal/pkg/templateprotocol"
@@ -68,6 +69,7 @@ const (
 )
 
 type scanTaskService struct {
+	processes                 *monitoring.Processes
 	portScanner               portscan.Scanner
 	notifier                  ScanStartNotifier
 	repository                repository.ScanTaskRepository
@@ -130,6 +132,7 @@ func NewScanTaskService(
 		notifier = notifiers[0]
 	}
 	return &scanTaskService{
+		processes:                 monitoring.NewProcesses(),
 		portScanner:               portScanner,
 		notifier:                  notifier,
 		repository:                repo,
@@ -849,7 +852,7 @@ func (s *scanTaskService) executeTaskPlan(plan *normalizedTaskRequest, runtime *
 		return errors.New("scan runtime is nil")
 	}
 	state := runtime.state
-	cmdCtx, cancel := context.WithCancel(context.Background())
+	cmdCtx, cancel := context.WithCancel(monitoring.WithTask(context.Background(), s.processes, state.ID))
 	if !runtime.AttachCancel(cancel) {
 		cancel()
 		return context.Canceled
@@ -929,6 +932,7 @@ func (s *scanTaskService) executeTaskPlan(plan *normalizedTaskRequest, runtime *
 		}
 		return fmt.Errorf("启动扫描子进程失败: %w", err)
 	}
+	defer monitoring.Track(cmdCtx, cmd.Process.Pid, "scan")()
 	if !runtime.AttachInterrupt(func() {
 		_ = interruptTaskCommand(cmd)
 	}) {

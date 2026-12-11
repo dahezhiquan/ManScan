@@ -31,6 +31,7 @@ import (
 	"ManScan/pkg/protocols/common/contextargs"
 	"ManScan/pkg/utils"
 	"ManScan/server/internal/model/dto"
+	"ManScan/server/internal/pkg/monitoring"
 	"ManScan/server/internal/pkg/scanruntime"
 	"ManScan/server/internal/repository"
 
@@ -1330,6 +1331,7 @@ func (s *scanTaskService) runAssetDomainFingerprintTemplates(ctx context.Context
 		queue.CloseAndWait()
 		return nil, err
 	}
+	defer monitoring.Track(ctx, cmd.Process.Pid, "fingerprint")()
 	if runtime != nil {
 		if !runtime.AttachInterrupt(func() {
 			_ = interruptTaskCommand(cmd)

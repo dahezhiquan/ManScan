@@ -39,13 +39,14 @@ Ubuntu:
 2、安装 nginx，用于部署前端项目
 
 ```bash
-cat > /etc/yum.repos.d/nginx.repo <<'EOF'
+tee /etc/yum.repos.d/nginx.repo > /dev/null <<'EOF'
 [nginx-stable]
 name=nginx stable repo
-baseurl=http://nginx.org/packages/centos/7/$basearch/
-    gpgcheck=0
-    enabled=1
-    EOF
+baseurl=https://nginx.org/packages/centos/7/$basearch/
+gpgcheck=1
+gpgkey=https://nginx.org/keys/nginx_signing.key
+enabled=1
+EOF
     
 yum install -y nginx
 ```
@@ -58,7 +59,14 @@ yum install -y chromium
 yum install -y fontconfig wqy-microhei-fonts wqy-zenhei-fonts
 ```
 
-4、上传特制的 libpcap 到 /work/manscan/ ，防止端口扫描的 【主机存活探测阶段】 不兼容
+4、上传特制的 libpcap 到 /work/manscan/ ，防止端口扫描的 【主机存活探测阶段】 不兼容（注意：创建完 manscan 服务后再执行这一步）
+
+上传文件，可以先安装 rz sz 工具、解压工具：
+
+```bash
+yum install -y lrzsz
+yum install -y unzip
+```
 
 - server/install/libpcap-musl-amd64-1.10.5.tar.gz
 - server/install/libpcap-musl-amd64-1.10.5.tar.gz.sha256
@@ -97,6 +105,8 @@ systemctl restart manscan.service
 ### 模版部署
 
 将模版仓库上传位置 ： /root/manscan-templates 目录
+
+注意 MacOS 系统不要带入 __MACOSX/ 文件夹
 
 ### manscan-fe 前端部署
 

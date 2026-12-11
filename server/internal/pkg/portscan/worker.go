@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"ManScan/server/internal/model/dto"
+	"ManScan/server/internal/pkg/monitoring"
 )
 
 // WorkerArgument selects the internal SDK worker entry point of the server binary.
@@ -107,6 +108,7 @@ func (s *workerScanner) Scan(parentCtx context.Context, c dto.PortScanConfig, ta
 	if err := cmd.Start(); err != nil {
 		return Report{}, errors.Join(err, parentCtx.Err())
 	}
+	defer monitoring.Track(ctx, cmd.Process.Pid, "port_scan")()
 	lines := bufio.NewScanner(stdout)
 	lines.Buffer(make([]byte, 4096), 1<<20)
 	report := Report{}

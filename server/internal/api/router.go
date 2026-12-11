@@ -30,6 +30,7 @@ func NewRouter(
 	notificationHandler handler.NotificationHandler,
 	docDocumentHandler handler.DocDocumentHandler,
 	socVulnerabilityHandler handler.SOCVulnerabilityHandler,
+	monitorMetricHandler handler.MonitorMetricHandler,
 	scheduledJobHandlers ...handler.ScheduledJobHandler,
 ) *gin.Engine {
 	router := gin.New()
@@ -48,6 +49,10 @@ func NewRouter(
 
 	protected := v1.Group("")
 	protected.Use(middleware.JWTAuth(authService))
+	if monitorMetricHandler != nil {
+		protected.GET("/monitor/metrics", monitorMetricHandler.List)
+		protected.GET("/monitor/metrics/history", monitorMetricHandler.History)
+	}
 	protected.GET("/dashboard/overview", dashboardHandler.GetOverview)
 	protected.GET("/dashboard/asset-risks", dashboardHandler.GetAssetRisks)
 	protected.GET("/dashboard/host-rankings", dashboardHandler.GetHostRankings)
