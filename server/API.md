@@ -4207,13 +4207,12 @@ curl -X POST 'http://127.0.0.1:8686/api/v1/soc/vulnerabilities' \
 
 | key | 来源和口径 |
 | --- | --- |
-| `logs` | `data/runtime` 内 `.log`、`.jsonl`、`.zip` 文件的逻辑大小 |
 | `responses` | `data/responses` 下的原始响应及归档文件 |
-| `runtime` | `data/runtime` 内除上述日志/归档外的运行态文件 |
-| `cache` | `data/cache` 和 `data/attack-path-cache` |
-| `temporary` | `data/tmp` |
-| `other` | `data` 下其他普通文件 |
+| `runtime` | `data/runtime` 内的运行态文件，排除 `.log`、`.jsonl`、`.zip` 日志及归档文件 |
+| `cache` | 仅统计 `data/project` 及其子目录内的普通文件 |
 | `screenshots` | 数据库截图表的 `image_size` 合计和记录数；原始图片字节，不是 base64 大小或 MySQL 物理占用 |
+
+新采样仅返回以上四项，不再计算或返回 `logs`、`temporary`、`other`。跳过 `data/tmp`、`data/cache`、`data/attack-path-cache` 及其他未纳入的目录。已保存的历史快照保留当时的分类和统计口径，直到超过 7 天被清理。
 
 目录遍历不读取文件正文、不跟随符号链接，只统计普通文件逻辑长度；稀疏文件、硬链接、压缩、文件系统开销可能导致与磁盘实际占用不同。各文件系统分类互斥。每轮最多遍历 100 万条目，合作式时间预算 8 秒（阻塞的系统调用无法强制中止）；超预算、权限错误或并发文件变动时返回部分结果，`partial` 字节是已统计部分，不能当作完整值。根目录无法打开时分类标记 `unavailable`。截图查询失败单独标记不可用，不回传 SQL 或图片内容。缺少文件的正常分类为 0。
 

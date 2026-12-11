@@ -111,7 +111,13 @@ func (r monitorUsageRepo) ScreenshotUsage(context.Context) (uint64, uint64, erro
 func TestMonitorDataUsageCategoriesAndSymlinks(t *testing.T) {
 	root := t.TempDir()
 	outside := t.TempDir()
-	for name, content := range map[string]string{"runtime/1/events.jsonl": "logs", "runtime/1/progress.json": "state", "responses/1.zip": "response", "cache/item": "cache", "tmp/item": "tmp", "attack-path-cache/decisions.sqlite": "model", "other": "other"} {
+	for name, content := range map[string]string{
+		"runtime/1/events.jsonl": "logs", "runtime/1/debug.log": "excluded", "runtime/1/archive.zip": "excluded",
+		"runtime/1/progress.json": "state", "responses/1.zip": "response",
+		"project/item": "cache", "project/nested/data.zip": "model",
+		"cache/item": "excluded", "tmp/item": "tmp", "attack-path-cache/decisions.sqlite": "excluded",
+		"other": "other", "unrelated/nested/item": "excluded",
+	} {
 		path := filepath.Join(root, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 			t.Fatal(err)
@@ -123,10 +129,10 @@ func TestMonitorDataUsageCategoriesAndSymlinks(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(outside, "secret"), []byte("do not count"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(outside, filepath.Join(root, "linked-directory")); err != nil {
+	if err := os.Symlink(outside, filepath.Join(root, "project", "linked-directory")); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Symlink(filepath.Join(outside, "secret"), filepath.Join(root, "linked-file")); err != nil {
+	if err := os.Symlink(filepath.Join(outside, "secret"), filepath.Join(root, "project", "linked-file")); err != nil {
 		t.Fatal(err)
 	}
 	s := newMonitorSampler(root, MonitorOptions{Repository: monitorUsageRepo{}})
@@ -134,9 +140,14 @@ func TestMonitorDataUsageCategoriesAndSymlinks(t *testing.T) {
 	if item.Status != "ok" {
 		t.Fatalf("status=%s", item.Status)
 	}
-	want := map[string]uint64{"logs": 4, "runtime": 5, "responses": 8, "cache": 10, "temporary": 3, "other": 5, "screenshots": 150}
+	want := map[string]uint64{"runtime": 5, "responses": 8, "cache": 10, "screenshots": 150}
+	wantFiles := map[string]uint64{"runtime": 1, "responses": 1, "cache": 2, "screenshots": 2}
+	if len(item.Details.([]dto.MonitorDataUsage)) != len(want) {
+		t.Fatalf("unexpected categories: %+v", item.Details)
+	}
 	for _, row := range item.Details.([]dto.MonitorDataUsage) {
-		if row.Bytes != want[row.Key] || row.Status != "ok" {
+		expected, exists := want[row.Key]
+		if !exists || row.Bytes != expected || row.Files != wantFiles[row.Key] || row.Status != "ok" {
 			t.Fatalf("usage=%+v", row)
 		}
 	}

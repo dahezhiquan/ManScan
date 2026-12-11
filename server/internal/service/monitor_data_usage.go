@@ -39,22 +39,20 @@ func dataCategory(path string) string {
 		return "responses"
 	case "runtime":
 		if strings.HasSuffix(path, ".log") || strings.HasSuffix(path, ".jsonl") || strings.HasSuffix(path, ".zip") {
-			return "logs"
+			return ""
 		}
 		return "runtime"
-	case "cache", "attack-path-cache":
+	case "project":
 		return "cache"
-	case "tmp":
-		return "temporary"
 	default:
-		return "other"
+		return ""
 	}
 }
 
 func (s *monitorSampler) collectUsage(ctx context.Context) dto.MonitorMetric {
 	entries := []dto.MonitorDataUsage{}
 	positions := map[string]int{}
-	for _, key := range []string{"logs", "responses", "runtime", "cache", "temporary", "other"} {
+	for _, key := range []string{"responses", "runtime", "cache"} {
 		positions[key] = len(entries)
 		entries = append(entries, dto.MonitorDataUsage{Key: key, Source: "filesystem", Status: "ok"})
 	}
@@ -72,6 +70,14 @@ func (s *monitorSampler) collectUsage(ctx context.Context) dto.MonitorMetric {
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			// Prune unrelated directories before reading their contents or file metadata.
+			first, _, _ := strings.Cut(path, "/")
+			if path != "." && first != "responses" && first != "runtime" && first != "project" {
+				if entry != nil && entry.IsDir() {
+					return fs.SkipDir
+				}
+				return nil
+			}
 			visited++
 			if visited > 1000000 {
 				return errors.New("directory entry budget exceeded")
@@ -86,6 +92,10 @@ func (s *monitorSampler) collectUsage(ctx context.Context) dto.MonitorMetric {
 			if entry.IsDir() {
 				return nil
 			}
+			index, included := positions[dataCategory(path)]
+			if !included {
+				return nil
+			}
 			info, err := entry.Info()
 			if err != nil {
 				partial = true
@@ -94,7 +104,6 @@ func (s *monitorSampler) collectUsage(ctx context.Context) dto.MonitorMetric {
 			if !info.Mode().IsRegular() || info.Size() < 0 {
 				return nil
 			}
-			index := positions[dataCategory(path)]
 			entries[index].Bytes += uint64(info.Size())
 			entries[index].Files++
 			return nil
