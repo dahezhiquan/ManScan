@@ -1,6 +1,7 @@
 package scanreport
 
 import (
+	"fmt"
 	"image"
 	"image/color"
 	"image/draw"
@@ -11,10 +12,28 @@ import (
 	"ManScan/server/internal/model/dto"
 )
 
-// writeChart draws a distribution ring and ranked bars in adjacent table order.
+func chartColor(index int) color.RGBA {
+	palette := [...]color.RGBA{{220, 70, 64, 255}, {242, 151, 48, 255}, {39, 151, 206, 255}, {63, 175, 128, 255}, {139, 116, 194, 255}, {140, 151, 165, 255}}
+	return palette[index%len(palette)]
+}
+
+func chartLegendColor(index int) string {
+	shade := chartColor(index)
+	return fmt.Sprintf("%02X%02X%02X", shade.R, shade.G, shade.B)
+}
+
+func chartHasData(rows []dto.ScanReportStatistic) bool {
+	for _, row := range rows {
+		if row.Count > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// writeChart draws a distribution ring and comparison bars in legend order.
 // An empty distribution remains gray rather than fabricating data.
 func writeChart(output io.Writer, rows []dto.ScanReportStatistic) error {
-	palette := []color.RGBA{{220, 70, 64, 255}, {242, 151, 48, 255}, {39, 151, 206, 255}, {63, 175, 128, 255}, {139, 116, 194, 255}, {140, 151, 165, 255}}
 	canvas := image.NewRGBA(image.Rect(0, 0, 960, 480))
 	draw.Draw(canvas, canvas.Bounds(), image.NewUniform(color.White), image.Point{}, draw.Src)
 	total := 0
@@ -38,7 +57,7 @@ func writeChart(output io.Writer, rows []dto.ScanReportStatistic) error {
 				for i, row := range rows {
 					sum += row.Count
 					if fraction < float64(sum)/float64(total) {
-						shade = palette[i%len(palette)]
+						shade = chartColor(i)
 						break
 					}
 				}
@@ -59,13 +78,14 @@ func writeChart(output io.Writer, rows []dto.ScanReportStatistic) error {
 		}
 		barWidth := 0
 		if maxCount > 0 && row.Count > 0 {
-			barWidth = int(450 * float64(row.Count) / float64(maxCount))
+			barWidth = max(1, int(450*float64(row.Count)/float64(maxCount)))
 		}
+		barColor := chartColor(i)
 		for py := y; py < y+24; py++ {
 			for px := 480; px < 930; px++ {
 				shade := color.RGBA{232, 236, 240, 255}
 				if px < 480+barWidth {
-					shade = palette[i%len(palette)]
+					shade = barColor
 				}
 				canvas.SetRGBA(px, py, shade)
 			}

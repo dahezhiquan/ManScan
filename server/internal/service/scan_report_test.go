@@ -5,7 +5,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"strings"
 	"testing"
@@ -94,8 +93,10 @@ func TestScanReportExportEmptyAndErrors(t *testing.T) {
 			document = string(data)
 		}
 	}
-	if !strings.Contains(document, "当前任务无符合导出条件的漏洞") {
-		t.Fatal("empty state missing")
+	for _, message := range []string{"当前任务无符合导出条件的漏洞", "暂无可统计的资产", "暂无可统计的漏洞"} {
+		if !strings.Contains(document, message) {
+			t.Errorf("missing empty state %q", message)
+		}
 	}
 	repo.err = errors.New("database failure")
 	s.repository = repo
@@ -107,24 +108,5 @@ func TestScanReportExportEmptyAndErrors(t *testing.T) {
 	s.repository = repo
 	if _, err = s.ExportReport(context.Background(), 1, &output); !errors.Is(err, gorm.ErrRecordNotFound) {
 		t.Fatalf("missing task: %v", err)
-	}
-}
-
-func TestScanReportTypeDistributionIncludesRemainder(t *testing.T) {
-	var findings []repository.ScanReportFinding
-	for i := 0; i < 8; i++ {
-		tags := fmt.Sprintf(`["category-%d"]`, i)
-		findings = append(findings, repository.ScanReportFinding{Vulnerability: entity.Vulnerability{ID: int64(i + 1), Tags: &tags}})
-	}
-	report := buildScanReport(&entity.ScanTask{Name: "类型分布测试"}, findings, time.Now())
-	if len(report.Types) != 6 || report.Types[5].Name != "其他" || report.Types[5].Count != 3 {
-		t.Fatalf("type remainder: %+v", report.Types)
-	}
-	total := 0
-	for _, row := range report.Types {
-		total += row.Count
-	}
-	if total != report.Totals.Total {
-		t.Fatalf("chart total %d, report total %d", total, report.Totals.Total)
 	}
 }

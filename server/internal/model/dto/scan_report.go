@@ -2,15 +2,15 @@ package dto
 
 // ScanReport is the presentation data used by the embedded Word report template.
 type ScanReport struct {
-	Title, Company, EvaluatedAt, TaskName, Strategy           string
-	StartedAt, FinishedAt, Duration, AliveSummary             string
-	VulnerabilitySummary, URLCount, Requests, Risk            string
-	Scope                                                     string
-	AssetRisks, OperatingSystems, Services, Types, Severities []ScanReportStatistic
-	TopVulnerabilities                                        []ScanReportVulnerability
-	Assets                                                    []ScanReportAsset
-	Vulnerabilities                                           []ScanReportVulnerability
-	Totals                                                    ScanReportCounts
+	Title, Company, EvaluatedAt, TaskName, Strategy    string
+	StartedAt, FinishedAt, Duration, AliveSummary      string
+	VulnerabilitySummary, URLCount, Requests, Risk     string
+	Scope                                              string
+	AssetRisks, OperatingSystems, Services, Severities []ScanReportStatistic
+	TopVulnerabilities                                 []ScanReportVulnerability
+	Assets                                             []ScanReportAsset
+	Vulnerabilities                                    []ScanReportVulnerability
+	Totals                                             ScanReportCounts
 }
 
 // ScanReportStatistic describes one row of a report distribution.

@@ -72,7 +72,7 @@ func buildScanReport(task *entity.ScanTask, findings []repository.ScanReportFind
 		StartedAt: reportTime(task.StartedAt), FinishedAt: reportTime(task.FinishedAt),
 		Duration: "未记录", AliveSummary: "未记录", Requests: "未记录", URLCount: "未记录",
 		VulnerabilitySummary: fmt.Sprintf("%d / 未记录", len(findings)), Risk: "无风险",
-		Scope: "本报告展示最近由本任务发现的漏洞，排除已修复和误报，按导出时状态统计。资产统计仅覆盖这些漏洞涉及的资产；标题及操作系统为当前登记信息。漏洞类型按标签组合分类，总数包含信息和未知等级。图表从顶部顺时针对应统计表行顺序，空数据以灰色显示。",
+		Scope: "本报告展示最近由本任务发现的漏洞，排除已修复和误报，按导出时状态统计。资产统计仅覆盖这些漏洞涉及的资产；标题及操作系统为当前登记信息。漏洞类型按标签组合展示，总数包含信息和未知等级。图例标明各等级的颜色、数量和占比。",
 	}
 	if task.StartedAt != nil {
 		seconds := calculateTaskDurationSeconds(task.StartedAt, task.FinishedAt, now)
@@ -81,7 +81,7 @@ func buildScanReport(task *entity.ScanTask, findings []repository.ScanReportFind
 	assets := make(map[string]*dto.ScanReportAsset)
 	assetURLs := make(map[string]map[string]bool)
 	products := make(map[string]map[string]bool)
-	types, protocols := make(map[string]int), make(map[string]int)
+	protocols := make(map[string]int)
 	groups := make(map[string]*dto.ScanReportVulnerability)
 	for i, finding := range findings {
 		v := finding.Vulnerability
@@ -106,7 +106,6 @@ func buildScanReport(task *entity.ScanTask, findings []repository.ScanReportFind
 			copyItem := item
 			groups[key] = &copyItem
 		}
-		types[kind]++
 		assetName := firstNonEmpty(derefString(v.AssetEndpoint), derefString(v.AssetHost), derefString(v.AssetPath))
 		if assetName == "" {
 			assetName = fmt.Sprintf("未记录资产（漏洞 %d）", v.ID)
@@ -152,15 +151,6 @@ func buildScanReport(task *entity.ScanTask, findings []repository.ScanReportFind
 	}
 	report.OperatingSystems = reportStatistics(operatingSystems, len(assets))
 	report.Services = reportStatistics(services, len(protocols))
-	report.Types = reportStatistics(types, len(findings))
-	if len(report.Types) > 5 {
-		other := 0
-		for _, row := range report.Types[5:] {
-			other += row.Count
-		}
-		report.Types = report.Types[:5]
-		report.Types = append(report.Types, dto.ScanReportStatistic{Name: "其他", Count: other, Percentage: reportPercentage(other, len(findings))})
-	}
 	for _, label := range []string{"高风险", "中风险", "低风险", "无风险", "未知"} {
 		report.AssetRisks = append(report.AssetRisks, dto.ScanReportStatistic{Name: label, Count: risks[label], Percentage: reportPercentage(risks[label], len(assets))})
 	}
