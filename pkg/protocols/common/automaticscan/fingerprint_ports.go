@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"ManScan/pkg/protocols/common/contextargs"
@@ -15,8 +16,9 @@ import (
 )
 
 type fingerprintPortResult struct {
-	once sync.Once
-	open bool
+	once   sync.Once
+	open   bool
+	failed atomic.Bool
 }
 
 type fingerprintPortProbe struct {
@@ -76,42 +78,7 @@ func (s *Service) newFingerprintPortProbe(input *contextargs.MetaInput) *fingerp
 // skipTemplate only skips templates whose complete set of TCP endpoints is
 // known and unavailable. Mixed, dynamic and non-TCP templates remain intact.
 func (p *fingerprintPortProbe) skipTemplate(t *templates.Template) bool {
-	if p == nil || !p.enabled || t == nil || t.SelfContained || len(t.RequestsNetwork) == 0 || len(t.RequestsHTTP)+len(t.RequestsDNS)+len(t.RequestsFile)+len(t.RequestsHeadless)+len(t.RequestsSSL)+len(t.RequestsWebsocket)+len(t.RequestsWHOIS)+len(t.RequestsCode)+len(t.RequestsJavascript) != 0 {
-		return false
-	}
-	addresses := make(map[string]struct{})
-	for _, req := range t.RequestsNetwork {
-		if req == nil || req.Port == "" || len(req.Address) == 0 {
-			return false
-		}
-		for _, address := range req.Address {
-			if address != "{{Hostname}}" && address != "tls://{{Hostname}}" {
-				return false
-			}
-		}
-		for _, raw := range strings.Split(req.Port, ",") {
-			port, err := portutil.ResolvePort(strings.TrimSpace(raw))
-			if err != nil {
-				return false
-			}
-			candidate := contextargs.NewWithInput(context.Background(), p.input)
-			if candidate.UseNetworkPort(port, req.ExcludePorts) != nil {
-				return false
-			}
-			value := candidate.MetaInput.Input
-			if !strings.Contains(value, "://") {
-				value = "http://" + value
-			}
-			u, err := url.Parse(value)
-			if err != nil || u.Hostname() == "" || u.Port() == "" {
-				return false
-			}
-			if u.Port() == p.httpPort {
-				return false
-			}
-			addresses[net.JoinHostPort(u.Hostname(), u.Port())] = struct{}{}
-		}
-	}
+	addresses := p.templateAddresses(t)
 	if len(addresses) == 0 {
 		return false
 	}
@@ -121,6 +88,69 @@ func (p *fingerprintPortProbe) skipTemplate(t *templates.Template) bool {
 		}
 	}
 	return true
+}
+
+// skipTemplateWithCachedFailures never probes new endpoints. Only completed
+// failures from this target's fingerprint phase can skip mapped templates.
+// Results have no expiry and live only for this automatic scan of the target.
+func (p *fingerprintPortProbe) skipTemplateWithCachedFailures(t *templates.Template) bool {
+	if t == nil || t.Flow != "" || len(t.Workflows) > 0 {
+		return false
+	}
+	addresses := p.templateAddresses(t)
+	if len(addresses) == 0 {
+		return false
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for address := range addresses {
+		result := p.results[address]
+		if result == nil || !result.failed.Load() {
+			return false
+		}
+	}
+	return true
+}
+
+// templateAddresses resolves only static TCP endpoints outside the HTTP service.
+func (p *fingerprintPortProbe) templateAddresses(t *templates.Template) map[string]struct{} {
+	if p == nil || !p.enabled || t == nil || t.SelfContained || len(t.RequestsNetwork) == 0 || len(t.RequestsHTTP)+len(t.RequestsDNS)+len(t.RequestsFile)+len(t.RequestsHeadless)+len(t.RequestsSSL)+len(t.RequestsWebsocket)+len(t.RequestsWHOIS)+len(t.RequestsCode)+len(t.RequestsJavascript) != 0 {
+		return nil
+	}
+	addresses := make(map[string]struct{})
+	for _, req := range t.RequestsNetwork {
+		if req == nil || req.SelfContained || req.Port == "" || len(req.Address) == 0 {
+			return nil
+		}
+		for _, address := range req.Address {
+			if address != "{{Hostname}}" && address != "tls://{{Hostname}}" {
+				return nil
+			}
+		}
+		for _, raw := range strings.Split(req.Port, ",") {
+			port, err := portutil.ResolvePort(strings.TrimSpace(raw))
+			if err != nil {
+				return nil
+			}
+			candidate := contextargs.NewWithInput(context.Background(), p.input)
+			if candidate.UseNetworkPort(port, req.ExcludePorts) != nil {
+				return nil
+			}
+			value := candidate.MetaInput.Input
+			if !strings.Contains(value, "://") {
+				value = "http://" + value
+			}
+			u, err := url.Parse(value)
+			if err != nil || u.Hostname() == "" || u.Port() == "" {
+				return nil
+			}
+			if u.Port() == p.httpPort {
+				return nil
+			}
+			addresses[net.JoinHostPort(u.Hostname(), u.Port())] = struct{}{}
+		}
+	}
+	return addresses
 }
 
 func (p *fingerprintPortProbe) isOpen(address string) bool {
@@ -156,6 +186,7 @@ func (p *fingerprintPortProbe) isOpen(address string) bool {
 				return
 			}
 		}
+		result.failed.Store(true)
 	})
 	return result.open
 }

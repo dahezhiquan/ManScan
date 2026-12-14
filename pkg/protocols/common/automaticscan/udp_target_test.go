@@ -71,7 +71,7 @@ func TestUDPDiscoveryEndpointRunsFingerprintAndFollowup(t *testing.T) {
 	execOptions.Output.(*testutils.MockOutputWriter).WriteCallback = func(r *output.ResultEvent) { results = append(results, r) }
 	svc := &Service{opts: execOptions, techTemplates: []*templates.Template{tpl}, hasResults: &atomic.Bool{}, totalGate: newTotalGate(execOptions.Progress)}
 	input := contextargs.NewWithInput(context.Background(), "udp://"+socket.LocalAddr().String()).MetaInput
-	tags, count := svc.getTagsUsingDetectionTemplates(input)
+	tags, count, portProbe := svc.getTagsUsingDetectionTemplates(input)
 	require.Equal(t, 1, count)
 	require.Contains(t, tags, "fixture")
 	require.EqualValues(t, 1, packets.Load())
@@ -79,7 +79,7 @@ func TestUDPDiscoveryEndpointRunsFingerprintAndFollowup(t *testing.T) {
 	require.Equal(t, "udp", results[0].Scheme)
 	require.Equal(t, "127.0.0.1", results[0].IP)
 	require.True(t, strings.HasSuffix(socket.LocalAddr().String(), ":"+results[0].Port))
-	svc.executeMappedTemplates(mappedTarget{input: input, finalTemplates: []*templates.Template{tpl}})
+	svc.executeMappedTemplates(mappedTarget{input: input, portProbe: portProbe, finalTemplates: []*templates.Template{tpl}})
 	require.Eventually(t, func() bool { return packets.Load() == 2 }, time.Second, 10*time.Millisecond)
 	require.Len(t, results, 2)
 	_, cached := svc.getTagsUsingCachedWappalyzer(input)

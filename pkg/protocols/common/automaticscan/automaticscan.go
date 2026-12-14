@@ -71,6 +71,7 @@ type Service struct {
 
 type mappedTarget struct {
 	input                      *contextargs.MetaInput
+	portProbe                  *fingerprintPortProbe
 	finalTemplates             []*templates.Template
 	preClusterTemplates        []*templates.Template
 	preClusterRequests         int64
@@ -314,7 +315,7 @@ func (s *Service) mapTarget(input *contextargs.MetaInput) mappedTarget {
 	}
 	// get tags using detection templates
 	skipHTTPDetectionTemplates := s.cachedHTTPProbeFailed(input)
-	tagsFromDetectTemplates, matched := s.getTagsUsingDetectionTemplates(input, skipHTTPDetectionTemplates)
+	tagsFromDetectTemplates, matched, portProbe := s.getTagsUsingDetectionTemplates(input, skipHTTPDetectionTemplates)
 	if matched > 0 {
 		s.hasResults.Store(true)
 	}
@@ -356,6 +357,7 @@ func (s *Service) mapTarget(input *contextargs.MetaInput) mappedTarget {
 	s.opts.Logger.Info().Msgf("%s 已加载漏洞模版数量：%d", input.Input, len(preClusterTemplates))
 	return mappedTarget{
 		input:                      input,
+		portProbe:                  portProbe,
 		finalTemplates:             finalTemplates,
 		preClusterTemplates:        preClusterTemplates,
 		preClusterRequests:         getRequestCountForInput(preClusterTemplates, input.Input),
@@ -431,13 +433,26 @@ func mappedTemplateCount(targets []mappedTarget) int64 {
 }
 
 func (s *Service) executeMappedTemplates(target mappedTarget) {
-	gologger.Info().Msgf("Executing %d templates on %v", len(target.finalTemplates), target.input.Input)
+	// Keep the mapped list intact for aggregate estimates and template counts;
+	// cached failures advance only completed progress, never actual requests.
+	executable := make([]*templates.Template, 0, len(target.finalTemplates))
+	for _, template := range target.finalTemplates {
+		if target.portProbe.skipTemplateWithCachedFailures(template) {
+			progress.IncrementSkippedRequests(s.opts.Progress, int64(template.EstimatedRequestsForTarget(target.input.Input)))
+			continue
+		}
+		executable = append(executable, template)
+	}
+	gologger.Info().Msgf("Executing %d templates on %v", len(executable), target.input.Input)
+	if len(executable) == 0 {
+		return
+	}
 	eng := core.New(s.opts.Options)
 	execOptions := s.opts.Copy()
 	execOptions.Progress = &phaseProgress{Progress: s.opts.Progress, totalGate: s.totalGate}
 	eng.SetExecuterOptions(execOptions)
 
-	tmp := eng.ExecuteScanWithOpts(context.Background(), target.finalTemplates, provider.NewSimpleInputProviderWithUrls(s.opts.Options.ExecutionId, target.input.Input), true)
+	tmp := eng.ExecuteScanWithOpts(context.Background(), executable, provider.NewSimpleInputProviderWithUrls(s.opts.Options.ExecutionId, target.input.Input), true)
 	if tmp.Load() {
 		s.hasResults.Store(true)
 	}
@@ -568,7 +583,7 @@ func (s *Service) cachedHTTPProbeFailed(input *contextargs.MetaInput) bool {
 }
 
 // getTagsUsingDetectionTemplates returns tags using detection templates
-func (s *Service) getTagsUsingDetectionTemplates(input *contextargs.MetaInput, skipHTTPTemplates ...bool) ([]string, int) {
+func (s *Service) getTagsUsingDetectionTemplates(input *contextargs.MetaInput, skipHTTPTemplates ...bool) ([]string, int, *fingerprintPortProbe) {
 	ctx := context.Background()
 	portProbe := s.newFingerprintPortProbe(input)
 
@@ -645,7 +660,7 @@ func (s *Service) getTagsUsingDetectionTemplates(input *contextargs.MetaInput, s
 		}(t)
 	}
 	sg.Wait()
-	return mapsutil.GetKeys(tags), int(counter.Load())
+	return mapsutil.GetKeys(tags), int(counter.Load()), portProbe
 }
 
 func isHTTPFingerprintTemplate(template *templates.Template) bool {

@@ -13,6 +13,13 @@
 // Wappalyzergo (https://github.com/projectdiscovery/wappalyzergo) is used for wappalyzer tech
 // detection.
 //
+// Static TCP vulnerability templates reuse failed port probes from the same
+// target's completed fingerprint phase. All candidate endpoints must have
+// failed before a template is skipped. Unknown or open endpoints, HTTP service
+// ports, dynamic addresses and non-TCP templates keep their normal execution.
+// These in-memory results have no expiry within the target scan and are not
+// shared with other targets or persisted across scans.
+//
 // The logic is very simple and can be further improved to increase the coverage of
 // this mode of nuclei execution.
 package automaticscan
