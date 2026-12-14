@@ -22,6 +22,10 @@ import (
 
 type ScanTaskHandler interface {
 	ExportReport(c *gin.Context)
+	ListReports(c *gin.Context)
+	GetReport(c *gin.Context)
+	DeleteReport(c *gin.Context)
+	DownloadReport(c *gin.Context)
 	Create(c *gin.Context)
 	Rescan(c *gin.Context)
 	Delete(c *gin.Context)
@@ -41,12 +45,17 @@ type ScanTaskHandler interface {
 
 type scanTaskHandler struct {
 	service service.ScanTaskService
+	reports service.ScanReportTaskService
 }
 
 const scanTaskRemoteStreamPollInterval = 2 * time.Second
 
-func NewScanTaskHandler(scanTaskService service.ScanTaskService) ScanTaskHandler {
-	return &scanTaskHandler{service: scanTaskService}
+func NewScanTaskHandler(scanTaskService service.ScanTaskService, reports ...service.ScanReportTaskService) ScanTaskHandler {
+	h := &scanTaskHandler{service: scanTaskService}
+	if len(reports) > 0 {
+		h.reports = reports[0]
+	}
+	return h
 }
 
 func (h *scanTaskHandler) Create(c *gin.Context) {

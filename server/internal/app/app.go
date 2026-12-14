@@ -162,6 +162,17 @@ func Run() error {
 		notificationService,
 	)
 	attackPathTaskRepository := repository.NewAttackPathTaskRepository(db)
+	scanReportRepository := repository.NewScanReportTaskRepository(db)
+	reportMigrationCtx, cancelReportMigration := context.WithTimeout(context.Background(), 15*time.Second)
+	reportMigrationErr := scanReportRepository.Migrate(reportMigrationCtx)
+	cancelReportMigration()
+	if reportMigrationErr != nil {
+		return fmt.Errorf("初始化报告导出表失败: %w", reportMigrationErr)
+	}
+	scanReportService, err := service.NewScanReportTaskService(scanReportRepository, scanTaskRepository, scanTaskService, logger, cfg.RootDir)
+	if err != nil {
+		return fmt.Errorf("初始化报告导出服务失败: %w", err)
+	}
 	var attackPathProcessor service.AttackPathFileProcessor
 	if cfg.AI.Model != "" || cfg.AI.UUAPID != "" {
 		var tokenBytes [32]byte
@@ -244,7 +255,7 @@ func Run() error {
 		handler.NewAuthHandler(authService),
 		authService,
 		handler.NewTemplateHandler(templateService),
-		handler.NewScanTaskHandler(scanTaskService),
+		handler.NewScanTaskHandler(scanTaskService, scanReportService),
 		handler.NewVulnerabilityHandler(vulnerabilityService),
 		handler.NewAssetDomainHandler(assetDomainService),
 		handler.NewAssetHostHandler(assetHostService),
@@ -265,6 +276,15 @@ func Run() error {
 	go monitorRunner.Run(workerContext)
 	go attackPathTaskService.Run(workerContext)
 	go notificationService.Run(workerContext)
+	reportWorkerDone := make(chan struct{})
+	go func() {
+		defer close(reportWorkerDone)
+		scanReportService.Run(workerContext)
+	}()
+	defer func() {
+		stopWorkers()
+		<-reportWorkerDone
+	}()
 	if err := schedulerManager.Start(context.Background()); err != nil {
 		return fmt.Errorf("启动定时任务调度器失败: %w", err)
 	}

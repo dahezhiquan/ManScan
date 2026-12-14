@@ -7,3 +7,5 @@
 `word/media/chart0.png`、`chart1.png`、`chart2.png` 在导出时按当前统计生成；模板只保存图片关系和显示位置，不存储历史图表。环形图从顶部开始顺时针对应相邻表格的行顺序。空数据生成灰色环形图。
 
 修改模板后运行 `go test ./server/internal/pkg/scanreport -run TestScanReport`（仓库根目录），检查 XML、资源关系、动态文本转义、多条详情、取消与写入失败。完整接口定向测试见 `server/internal/{repository,service,handler,api}/scan_report*test.go`。
+
+报告生成由 `service/scan_report_task_service.go` 和 `scan_report_task_worker.go` 管理：创建 API 先入库排队，后台将本包输出写入 `data/scan-reports/<报告ID>/`，完成后提供受鉴权的下载接口。运行中删除会撤销租约并清理目录，生成器不得重建已删除的任务目录。完整接口、状态、数据库初始化与多实例存储要求见 `server/API.md` 的“扫描任务漏洞报告导出”。

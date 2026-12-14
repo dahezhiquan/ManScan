@@ -1778,43 +1778,131 @@ curl -N "http://127.0.0.1:8686/api/v1/scans/1/stream?offset=1"
 
 ### 扫描任务漏洞报告导出
 
-- 请求方法和路径：`GET /api/v1/scans/:id/report`
-- 鉴权：需要 `Authorization: Bearer <token>`，沿用扫描任务接口的登录权限。
+报告导出采用数据库队列异步执行。原 `GET /api/v1/scans/:id/report` 同步下载接口已替换为下述 POST 创建接口，旧 GET 不再提供服务。所有报告接口都需要 `Authorization: Bearer <token>`，沿用扫描任务的登录可见范围。
+
+#### 创建报告导出任务
+
+- 请求方法和路径：`POST /api/v1/scans/:id/report`
+- 请求体：无。每次调用创建一条独立导出记录，不复用之前的结果。
 
 | 参数 | 位置 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- | --- |
 | `id` | path | int64 | 是 | 大于 0 的扫描任务 ID |
 
-无需请求体、分页参数或模板路径。支持任意现存任务；运行中的任务导出当前已入库的数据。
+成功返回 HTTP 202 和统一 JSON，创建请求不等待 Word 生成：
 
-成功返回 HTTP 200 和 `application/vnd.openxmlformats-officedocument.wordprocessingml.document` 文件流，不包装 JSON。`Content-Disposition` 中的附件名为 `<任务名称>漏洞扫描报告.docx`（不安全的文件名字符替换为 `_`，超长名称截短），`Cache-Control: no-store`。报告名称为任务名称加 `漏洞扫描报告`，单位固定为 `度小满科技（北京）有限公司`，报告时间使用北京时间。
+```json
+{
+  "code": 0,
+  "message": "success",
+  "data": {
+    "id": "a1b2c3d4e5f60718293a4b5c6d7e8f901",
+    "scan_task_id": 42,
+    "task_name": "示例扫描任务",
+    "status": "queued",
+    "created_at": "2026-12-14T16:00:00+08:00",
+    "finished_at": null,
+    "download_url": "",
+    "error_message": ""
+  }
+}
+```
 
-数据口径：
+报告记录字段（列表、详情与创建返回一致）：
 
-- 精确匹配漏洞表 `latest_scan_task_id` 与当前任务 ID，不按任务名称或资产地址猜测关联；仅排除 `fixed`、`false_positive`，状态比较忽略大小写和首尾空白。`ignored`、`unreviewed`、`confirmed`、`ticketed`、`recurred` 及其他未排除状态均保留。
-- 不保存任务历史漏洞快照。同一漏洞被后续任务扫描后，其最近任务关联发生变化，旧任务报告不再包含该漏洞；状态变更也会影响后续导出。
-- 漏洞列表、风险等级、分布图及 TOP5 由同一份过滤后的查询结果计算，不使用任务历史漏洞计数。每条漏洞记录保留独立位置和详情；TOP5 按模板 ID、名称、严重等级聚合并按数量排序。信息和未知等级包含在漏洞总数中。
-- 资产范围仅为这些漏洞涉及的资产；按端点、主机、位置依次取首个可用标识去重。资产标题、操作系统通过资产表关联查询当前值；重复资产记录不会扩大漏洞数量。识别产品来自漏洞记录的 `product`，漏洞类型按标签组合分类，服务按资产与协议去重；类型图展示前五项及其他项。
-- 时间与扫描请求数读取任务及当前进度/结果。请求数包含各协议，不等同于 HTTP 请求数。缺失数据写为 `未记录`，不把未知数据伪造为零；未保存的扫描 URL 总数保持 `未记录`，资产详情 URL 数为关联漏洞中去重后的 HTTP(S) 位置数。
-- 无符合条件的漏洞时仍返回完整报告，并标注 `当前任务无符合导出条件的漏洞`。保留综述、资产统计、风险统计、资产详情、漏洞列表和参考标准章节，重新生成统计图，清除源模板的示例资产、漏洞、统计值和作者元数据。
-- 模板取自原 Word 报告版式，脱敏后内嵌于服务二进制；运行时不依赖 `docs` 目录、Python 或 Office。Word 中可右键目录选择“更新域”刷新页码。
-
-错误返回统一 `{ "code": ..., "message": "...", "data": null }`：
-
-| HTTP 状态 | code | 说明 |
+| 字段 | 类型 | 说明 |
 | --- | --- | --- |
-| 400 | 40001 | 任务 ID 非法 |
-| 401 | 40101 | 未登录或凭证无效 |
-| 404 | 40401 | 任务不存在 |
-| 500 | 50001 | 查询或生成报告失败 |
+| `id` | string | 32 位小写十六进制随机报告 ID，与扫描任务 ID 不同 |
+| `scan_task_id` | int64 | 来源扫描任务 ID |
+| `task_name` | string | 创建导出任务时保存的扫描任务名称 |
+| `status` | string | `queued` 排队、`running` 生成中、`completed` 完成、`failed` 失败、`deleting` 删除清理中 |
+| `created_at` | string | 导出记录创建时间，RFC3339 |
+| `finished_at` | string/null | 生成成功或失败的结束时间，排队和生成中为 null |
+| `download_url` | string | 仅完成状态返回带鉴权的相对下载路径；其他状态为空字符串 |
+| `error_message` | string | 失败时的固定错误说明，不暴露数据库错误或本地路径；正常为空字符串 |
+
+失败时返回下方统一错误结构：400/40001（扫描 ID 非法）、401/40101（未登录）、404/40401（扫描任务不存在）、500/50001（创建失败）、503/50301（服务不可用）。
 
 使用示例：
 
 ```bash
+curl --fail -X POST -H "Authorization: Bearer $TOKEN" \
+  "https://scanner.example.test/api/v1/scans/42/report"
+```
+
+#### 查询报告列表
+
+- 请求方法和路径：`GET /api/v1/scan-reports`
+
+| 参数 | 位置 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- | --- |
+| `page` | query | int | 否 | 默认 1，范围 1～1000000 |
+| `page_size` | query | int | 否 | 默认 20，范围 1～100 |
+| `scan_task_id` | query | int64 | 否 | 按来源扫描任务 ID 精确筛选，须大于 0 |
+| `task_name` | query | string | 否 | 按保存的任务名称模糊筛选，去首尾空白后最多 1024 字节 |
+| `status` | query | string | 否 | 按上述五种状态之一筛选，忽略大小写及首尾空白 |
+
+成功返回 HTTP 200，`data` 为 `{ "page": 1, "page_size": 20, "total": 1, "total_pages": 1, "items": [报告记录] }`。按 `created_at DESC, id DESC` 排序，空列表的 `items` 为 `[]`。`deleting` 记录在清理完成前仍可查询。错误：400/40001（筛选或分页非法）、401/40101、500/50001、503/50301。
+
+```bash
 curl --fail -H "Authorization: Bearer $TOKEN" \
-  "https://scanner.example.test/api/v1/scans/42/report" \
+  "https://scanner.example.test/api/v1/scan-reports?scan_task_id=42&status=completed&page=1&page_size=20"
+```
+
+#### 查询报告详情
+
+- 请求方法和路径：`GET /api/v1/scan-reports/:report_id`
+- 参数：`report_id`（path，string，必填），32 位小写十六进制报告 ID。
+- 成功响应：HTTP 200，统一 JSON 的 `data` 为一条报告记录，可用于轮询生成状态。
+- 错误：400/40001（报告 ID 非法）、401/40101、404/40401（报告不存在）、500/50001、503/50301。
+
+```bash
+curl --fail -H "Authorization: Bearer $TOKEN" \
+  "https://scanner.example.test/api/v1/scan-reports/a1b2c3d4e5f60718293a4b5c6d7e8f901"
+```
+
+#### 下载已生成报告
+
+- 请求方法和路径：`GET /api/v1/scan-reports/:report_id/download`
+- 参数：`report_id`（path，string，必填），32 位小写十六进制报告 ID。
+- 成功响应：HTTP 200，直接返回 `application/vnd.openxmlformats-officedocument.wordprocessingml.document` 文件流，不包装 JSON。`Content-Disposition` 附件名为 `<任务名称>漏洞扫描报告.docx`（非法文件名字符替换为 `_`，超长名称截短），`Cache-Control: no-store`。
+- 下载只读取已保存的文件，不重新扫描、不重新生成报告；`download_url` 不是无需登录的公开文件地址。
+- 错误：400/40001（报告 ID 非法）、401/40101、404/40401（记录或文件不存在）、503/50301（报告未完成、失败、正在删除或服务不可用）、500/50001（读取失败）。
+
+```bash
+curl --fail -H "Authorization: Bearer $TOKEN" \
+  "https://scanner.example.test/api/v1/scan-reports/a1b2c3d4e5f60718293a4b5c6d7e8f901/download" \
   --output "漏洞扫描报告.docx"
 ```
+
+#### 删除报告
+
+- 请求方法和路径：`DELETE /api/v1/scan-reports/:report_id`
+- 参数：`report_id`（path，string，必填），32 位小写十六进制报告 ID。无请求体。
+- 成功响应：HTTP 200，`{ "code": 0, "message": "success", "data": { "id": "a1b2c3d4e5f60718293a4b5c6d7e8f901", "deleted": true } }`。此时数据库记录及该报告的本地目录（包含完成文件和临时文件）均已删除。
+- 支持删除任意状态。先将记录置为 `deleting` 并撤销后台任务租约，阻止继续发布报告，再清理目录、删除记录；后台任务不会重新创建被删目录。已开始传输的文件可能继续下载完成。
+- 清理失败返回 500/50001，保留 `deleting` 状态供再次 DELETE 或后台自动重试，不返回成功。删除不存在的记录返回 404/40401。
+- 其他错误：400/40001（报告 ID 非法）、401/40101、500/50001（数据库操作失败）、503/50301（服务不可用）。
+
+```bash
+curl --fail -X DELETE -H "Authorization: Bearer $TOKEN" \
+  "https://scanner.example.test/api/v1/scan-reports/a1b2c3d4e5f60718293a4b5c6d7e8f901"
+```
+
+所有错误响应均为 `{ "code": 数值, "message": "错误说明", "data": null }`。
+
+#### 报告内容与存储
+
+- 数据表为 `manscan_scan_report_tasks`，服务启动时仅自动迁移这张新增报告表；也可预先执行 `server/migrations/create_scan_report_tasks.sql`。保存来源扫描 ID、名称、状态、创建/结束时间、下载地址，以及不对外暴露的文件名和执行租约。
+- 文件位于服务根目录的 `data/scan-reports/<报告ID>/`。每个执行尝试先写临时文件，完整落盘后再发布完成状态与下载地址；文件路径不使用任务名称或客户端参数。每个实例串行处理导出任务，空闲时约每 2 秒领取任务；运行中每 10 秒续租，服务意外中断后租约超过 45 秒可被重新领取。待删除记录由后台重试清理。
+- 多实例部署必须共享同一报告存储目录/卷。目录须持久化；仅保留数据库、丢失文件时下载返回 404，需要重新导出。
+- 报告记录不随扫描任务删除而级联删除。已生成报告仍可查询、下载和删除；排队任务执行时若来源扫描任务已不存在，则生成失败并记录结束时间。
+- 支持任意现存扫描任务，后台执行时读取当前已入库的漏洞。精确匹配 `latest_scan_task_id`，排除 `fixed`、`false_positive`，状态比较忽略大小写和首尾空白；保留其他状态。生成过程中数据可能继续变化，不提供创建请求时的数据库历史快照。
+- 单位固定为 `度小满科技（北京）有限公司`，报告名称为任务名称加 `漏洞扫描报告`，文内时间使用北京时间。模板取自 `docs/度小满漏洞报告模板.docx` 及原 Word 版式，脱敏后内嵌于二进制，运行时不依赖 `docs`、Python 或 Office。Word 中可右键目录选择“更新域”刷新页码。
+- 各次导出独立保存结果；已生成文件不随之后的漏洞状态变化而改变。新导出按当前最近任务关联查询：漏洞被后续任务再次扫描后，旧任务的新报告不再包含它。
+- 漏洞列表、风险和统计图按同一批过滤后记录计算，不使用历史命中计数。每条漏洞保留独立位置及详情；TOP5 按模板 ID、名称、等级聚合。信息和未知等级计入总数，类型按标签组合分类，类型图显示前五项及其他项。
+- 资产范围仅为这些漏洞涉及的资产，按端点、主机、位置依次取首个可用标识去重；标题、操作系统关联资产库当前值。识别产品来自漏洞的 `product`，服务按资产和协议去重，重复资产记录不会扩大漏洞数。
+- 时间与扫描请求数读取任务及当前进度/结果，请求数包含各协议。缺失数据写为 `未记录`；扫描 URL 总数未记录时不伪造数据，资产详情 URL 数为关联漏洞中去重后的 HTTP(S) 位置数。无有效漏洞时也生成完整报告并明确标注。
 
 ## 18. 获取漏洞列表
 
