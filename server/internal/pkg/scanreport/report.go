@@ -48,10 +48,8 @@ func writeParts(ctx context.Context, archive *zip.Writer, source *zip.Reader, re
 		if err != nil {
 			return err
 		}
-		if part.Name == "word/document.xml" || part.Name == "word/header1.xml" {
-			tpl, err := template.New(part.Name).Option("missingkey=error").Funcs(template.FuncMap{
-				"x": xmlText, "chartColor": chartLegendColor, "chartHasData": chartHasData,
-			}).Parse(string(data))
+		if part.Name == "word/document.xml" {
+			tpl, err := template.New(part.Name).Option("missingkey=error").Funcs(template.FuncMap{"x": xmlText}).Parse(string(data))
 			if err != nil {
 				return err
 			}
@@ -59,25 +57,6 @@ func writeParts(ctx context.Context, archive *zip.Writer, source *zip.Reader, re
 				return err
 			}
 		} else if _, err := writer.Write(data); err != nil {
-			return err
-		}
-	}
-	charts := []struct {
-		name string
-		rows []dto.ScanReportStatistic
-	}{
-		{"asset-risks.png", report.AssetRisks},
-		{"vulnerability-severities.png", report.Severities},
-	}
-	for _, chart := range charts {
-		if err := ctx.Err(); err != nil {
-			return err
-		}
-		writer, err := archive.Create("word/media/" + chart.name)
-		if err != nil {
-			return err
-		}
-		if err := writeChart(writer, chart.rows); err != nil {
 			return err
 		}
 	}

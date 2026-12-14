@@ -72,7 +72,7 @@ func buildScanReport(task *entity.ScanTask, findings []repository.ScanReportFind
 		StartedAt: reportTime(task.StartedAt), FinishedAt: reportTime(task.FinishedAt),
 		Duration: "未记录", AliveSummary: "未记录", Requests: "未记录", URLCount: "未记录",
 		VulnerabilitySummary: fmt.Sprintf("%d / 未记录", len(findings)), Risk: "无风险",
-		Scope: "本报告展示最近由本任务发现的漏洞，排除已修复和误报，按导出时状态统计。资产统计仅覆盖这些漏洞涉及的资产；标题及操作系统为当前登记信息。漏洞类型按标签组合展示，总数包含信息和未知等级。图例标明各等级的颜色、数量和占比。",
+		Scope: "本报告展示最近由本任务发现的漏洞，排除已修复和误报，按导出时状态统计。资产统计仅覆盖这些漏洞涉及的资产；标题及操作系统为当前登记信息。漏洞类型按标签组合展示，总数包含信息和未知等级。风险分布表列出各等级的数量和占比。",
 	}
 	if task.StartedAt != nil {
 		seconds := calculateTaskDurationSeconds(task.StartedAt, task.FinishedAt, now)

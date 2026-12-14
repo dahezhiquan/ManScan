@@ -6,8 +6,6 @@ import (
 	"context"
 	"encoding/xml"
 	"errors"
-	"image/color"
-	"image/png"
 	"io"
 	"path"
 	"strings"
@@ -19,11 +17,15 @@ import (
 func TestScanReportWordPackageAndUntrustedText(t *testing.T) {
 	attack := `</w:t><w:hyperlink r:id="evil">& {{x .Company}}`
 	report := dto.ScanReport{
-		Title: "示例任务漏洞扫描报告", Company: "度小满科技（北京）有限公司",
-		Vulnerabilities: []dto.ScanReportVulnerability{{Name: attack, Description: "first\nsecond\x00", Location: "https://app.example.test/"}, {Name: "第二条漏洞"}},
-		Assets:          []dto.ScanReportAsset{{Name: "app.example.test:443"}, {Name: "other.example.test:8443"}},
-		AssetRisks:      []dto.ScanReportStatistic{{Name: "高风险", Count: 3, Percentage: "75.00%"}, {Name: "中风险", Count: 1, Percentage: "25.00%"}},
-		Severities:      []dto.ScanReportStatistic{{Name: "严重", Count: 1, Percentage: "100.00%"}, {Name: "高危", Count: 0, Percentage: "0.00%"}},
+		Title: "示例任务漏洞扫描报告", Company: "度小满科技（北京）有限公司", EvaluatedAt: "2026-12-14 17:00:00",
+		Vulnerabilities: []dto.ScanReportVulnerability{
+			{Name: attack, Description: "first\nsecond\x00", Location: "https://app.example.test/"},
+			{Name: "第二条漏洞", Location: "https://other.example.test/example"},
+		},
+		Assets:     []dto.ScanReportAsset{{Name: "app.example.test:443"}, {Name: "other.example.test:8443"}},
+		AssetRisks: []dto.ScanReportStatistic{{Name: "高风险", Count: 3, Percentage: "75.00%"}, {Name: "中风险", Count: 1, Percentage: "25.00%"}},
+		Severities: []dto.ScanReportStatistic{{Name: "严重", Count: 1, Percentage: "100.00%"}, {Name: "高危", Count: 0, Percentage: "0.00%"}},
+		Totals:     dto.ScanReportCounts{Total: 1},
 	}
 	var output bytes.Buffer
 	if err := Write(context.Background(), &output, report); err != nil {
@@ -34,8 +36,10 @@ func TestScanReportWordPackageAndUntrustedText(t *testing.T) {
 		t.Fatal(err)
 	}
 	parts := make(map[string][]byte)
-	var images int
 	for _, part := range archive.File {
+		if strings.HasPrefix(part.Name, "word/media/") || strings.HasPrefix(part.Name, "word/charts/") {
+			t.Errorf("unexpected chart resource %s", part.Name)
+		}
 		r, e := part.Open()
 		if e != nil {
 			t.Fatal(e)
@@ -58,15 +62,6 @@ func TestScanReportWordPackageAndUntrustedText(t *testing.T) {
 				}
 			}
 		}
-		if strings.HasPrefix(part.Name, "word/media/") {
-			images++
-			if _, e := png.Decode(bytes.NewReader(data)); e != nil {
-				t.Fatal(e)
-			}
-		}
-	}
-	if images != 2 {
-		t.Fatalf("report contains %d chart images, want 2", images)
 	}
 	for name, data := range parts {
 		if !strings.HasSuffix(name, ".rels") {
@@ -100,41 +95,41 @@ func TestScanReportWordPackageAndUntrustedText(t *testing.T) {
 			t.Errorf("missing %q", want)
 		}
 	}
-	if strings.Contains(document, "右键此处文字") {
-		t.Fatal("table of contents placeholder was not replaced")
+	cover, body, found := strings.Cut(document, "<w:t>1 综述信息</w:t>")
+	title := strings.Index(cover, "<w:t>"+report.Title+"</w:t>")
+	company := strings.Index(cover, "<w:t>"+report.Company+"</w:t>")
+	evaluated := strings.Index(cover, "<w:t>评估时间："+report.EvaluatedAt+"</w:t>")
+	if !found || title < 0 || company <= title || evaluated <= company || strings.Count(cover, "<w:sectPr>") != 1 ||
+		!strings.Contains(cover, `<w:type w:val="nextPage"/>`) || strings.Contains(body, "评估时间："+report.EvaluatedAt) {
+		t.Fatal("expected title, company and date on one cover section before the report body")
 	}
-	if !strings.Contains(document, `<w:p><w:pPr><w:ind w:left="0"/></w:pPr><w:r><w:t>1 综述信息</w:t>`) || strings.Contains(document, `TOC \o "1-4"`) {
-		t.Fatal("table of contents entries are not rendered as standalone paragraphs")
-	}
-	for _, heading := range []string{"1.3.1 漏洞 TOP5", "1.3.2 漏洞风险分布", "1.3.2.1 漏洞风险分布总览"} {
-		if strings.Count(document, "<w:t>"+heading+"</w:t>") != 2 {
-			t.Errorf("%q must appear in both the directory and body", heading)
-		}
-	}
-	for _, chart := range []struct {
-		relation, label, count, share, shade string
-	}{
-		{"rId11", "中风险", "1", "25.00%", "F29730"},
-		{"rId13", "严重", "1", "100.00%", "DC4640"},
+	for _, table := range []struct{ heading, label, percentage string }{
+		{"1.2.1 资产风险分布", "中风险", "25.00%"},
+		{"1.3.2.1 漏洞风险分布总览", "严重", "100.00%"},
 	} {
-		_, afterPicture, pictureFound := strings.Cut(document, `r:embed="`+chart.relation+`"`)
-		legend, _, legendFound := strings.Cut(afterPicture, "</w:tbl>")
-		if !pictureFound || !legendFound || !strings.Contains(legend, "图例（风险等级）") || strings.Contains(legend, "暂无可统计") {
-			t.Fatalf("missing legend after chart %s", chart.relation)
-		}
-		var rowFound bool
-		for _, row := range strings.Split(legend, "</w:tr>") {
-			if strings.Contains(row, "<w:t>"+chart.label+"</w:t>") {
-				rowFound = strings.Contains(row, `<w:color w:val="`+chart.shade+`"/>`) &&
-					strings.Contains(row, "<w:t>"+chart.count+"</w:t>") &&
-					strings.Contains(row, "<w:t>"+chart.share+"</w:t>")
+		_, section, headingFound := strings.Cut(body, "<w:t>"+table.heading+"</w:t>")
+		stats, _, tableFound := strings.Cut(section, "</w:tbl>")
+		for _, value := range []string{"风险等级", table.label, table.percentage} {
+			if !headingFound || !tableFound || !strings.Contains(stats, "<w:t>"+value+"</w:t>") {
+				t.Errorf("statistics table %s missing %q", table.heading, value)
 			}
 		}
-		if !rowFound {
-			t.Errorf("%s legend row does not match the chart series for %s", chart.relation, chart.label)
+	}
+	var locations []string
+	for _, table := range strings.Split(body, "</w:tbl>") {
+		if _, locationRow, ok := strings.Cut(table, "<w:t>漏洞位置</w:t>"); ok {
+			locations = append(locations, locationRow)
 		}
 	}
-	for _, unwanted := range []string{"duxiaoman.com", "CT-638", "2026-11-25", "Cookie HTTPOnly", "pwn magic", "{{range", "{{报告名称}}", "漏洞类型 TOP5", "media/chart1.png", "1.3.3 漏洞风险分布"} {
+	if len(locations) != len(report.Vulnerabilities) {
+		t.Fatalf("location rows = %d, want %d", len(locations), len(report.Vulnerabilities))
+	}
+	for i, finding := range report.Vulnerabilities {
+		if !strings.Contains(locations[i], "<w:t>"+finding.Location+"</w:t>") {
+			t.Errorf("location missing inside detail table %d", i+1)
+		}
+	}
+	for _, unwanted := range []string{"duxiaoman.com", "CT-638", "2026-11-25", "Cookie HTTPOnly", "pwn magic", "{{range", "{{报告名称}}", "漏洞类型 TOP5", "<w:t>目录</w:t>", "<w:drawing>", "图例（风险等级）", "<w:t>漏洞位置："} {
 		for name, data := range parts {
 			if strings.Contains(string(data), unwanted) {
 				t.Errorf("%s contains stale content %q", name, unwanted)
@@ -155,26 +150,5 @@ func TestScanReportPropagatesCancellationAndWriteFailure(t *testing.T) {
 	cancel()
 	if err := Write(ctx, io.Discard, dto.ScanReport{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancellation: %v", err)
-	}
-}
-
-func TestScanReportChartShowsRankedComparison(t *testing.T) {
-	var output bytes.Buffer
-	rows := []dto.ScanReportStatistic{{Name: "第一类", Count: 8}, {Name: "第二类", Count: 4}}
-	if err := writeChart(&output, rows); err != nil {
-		t.Fatal(err)
-	}
-	chart, err := png.Decode(bytes.NewReader(output.Bytes()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := chart.At(500, 60); got != (color.RGBA{220, 70, 64, 255}) {
-		t.Fatalf("top ranked bar color = %v", got)
-	}
-	if got := chart.At(940, 60); got != (color.RGBA{255, 255, 255, 255}) {
-		t.Fatalf("top ranked bar track = %v", got)
-	}
-	if got := chart.At(700, 118); got != (color.RGBA{242, 151, 48, 255}) {
-		t.Fatalf("second ranked bar color = %v", got)
 	}
 }

@@ -2,9 +2,9 @@
 
 `template.docx` 基于 `docs/度小满漏洞报告模板.docx` 空白模板及原报告版式制作，保留原有样式和页码域，移除原资产、漏洞实例、图表及作者元数据。模板随二进制嵌入，不依赖部署目录；重命名 `docs` 中的文件不会影响导出。修改空白模板的内容或版式时，需要同步调整本目录中的 `template.docx` 并重新构建服务端，才会影响生成的报告。
 
-模板 ZIP 中 `word/document.xml` 和 `word/header1.xml` 使用 Go `text/template`：所有动态文本必须使用 `{{x .Field}}` 编码；表格行及详情块用 `{{range .Field}}` / `{{end}}` 重复。目录页使用普通 Word 段落，修改章节时需同步更新目录页。禁止对漏洞内容调用模板解析。图例的颜色属性由 `chartColor` 输出固定六位十六进制颜色。字段定义见 `model/dto/scan_report.go`。
+模板 ZIP 中的 `word/document.xml` 使用 Go `text/template`：所有动态文本必须使用 `{{x .Field}}` 编码；表格行及详情块用 `{{range .Field}}` / `{{end}}` 重复。禁止对漏洞内容调用模板解析。字段定义见 `model/dto/scan_report.go`。
 
-`word/media/asset-risks.png` 和 `word/media/vulnerability-severities.png` 在导出时生成，分别展示资产风险及漏洞等级的环形占比和数量对比。每张图下方的 Word 图例显示同色标记、等级、数量和占比；空数据时另有文字提示。
+封面集中展示报告标题、公司和评估时间，下一页直接进入正文。资产风险和漏洞等级以表格展示，空数据时有文字提示；每条漏洞的位置写在对应详情表内。
 
 修改模板后运行 `go test ./server/internal/pkg/scanreport -run TestScanReport`（仓库根目录），检查 XML、资源关系、动态文本转义、多条详情、取消与写入失败。完整接口定向测试见 `server/internal/{repository,service,handler,api}/scan_report*test.go`。
 
