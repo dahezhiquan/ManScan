@@ -33,6 +33,7 @@ import (
 )
 
 type ScanTaskService interface {
+	ExportReport(ctx context.Context, taskID int64, output io.Writer) (string, error)
 	Create(ctx context.Context, request dto.CreateScanTaskRequest) (*dto.ScanTaskSummary, error)
 	Rescan(ctx context.Context, taskID int64) (*dto.ScanTaskSummary, error)
 	Delete(ctx context.Context, request dto.DeleteScanTaskRequest) (*dto.DeleteScanTaskResponse, error)

@@ -22,6 +22,7 @@ type ScanTaskRepository interface {
 	ListAll(ctx context.Context, query dto.ListScanTasksQuery) ([]dto.ScanTaskListItem, error)
 	Stats(ctx context.Context) (*dto.ScanTaskStats, error)
 	FindResultByTaskID(ctx context.Context, taskID int64) (*entity.ScanTaskResult, error)
+	ListReportFindings(ctx context.Context, taskID int64) ([]ScanReportFinding, error)
 	Delete(ctx context.Context, taskIDs []int64) (int64, error)
 	PrepareForResume(ctx context.Context, taskID int64) error
 	UpdateStatus(ctx context.Context, taskID int64, status string, startedAt, finishedAt *time.Time) error

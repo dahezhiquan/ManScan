@@ -21,6 +21,7 @@ import (
 )
 
 type ScanTaskHandler interface {
+	ExportReport(c *gin.Context)
 	Create(c *gin.Context)
 	Rescan(c *gin.Context)
 	Delete(c *gin.Context)
