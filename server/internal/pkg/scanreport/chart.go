@@ -11,8 +11,8 @@ import (
 	"ManScan/server/internal/model/dto"
 )
 
-// writeChart draws a distribution ring. Clockwise segments follow the adjacent
-// table's row order. An empty distribution remains gray rather than fabricating data.
+// writeChart draws a distribution ring and ranked bars in adjacent table order.
+// An empty distribution remains gray rather than fabricating data.
 func writeChart(output io.Writer, rows []dto.ScanReportStatistic) error {
 	palette := []color.RGBA{{220, 70, 64, 255}, {242, 151, 48, 255}, {39, 151, 206, 255}, {63, 175, 128, 255}, {139, 116, 194, 255}, {140, 151, 165, 255}}
 	canvas := image.NewRGBA(image.Rect(0, 0, 960, 480))
@@ -22,10 +22,10 @@ func writeChart(output io.Writer, rows []dto.ScanReportStatistic) error {
 		total += row.Count
 	}
 	for y := 30; y < 450; y++ {
-		for x := 270; x < 690; x++ {
-			dx, dy := float64(x-480), float64(y-240)
+		for x := 30; x < 430; x++ {
+			dx, dy := float64(x-230), float64(y-240)
 			distance := dx*dx + dy*dy
-			if distance < 115*115 || distance > 210*210 {
+			if distance < 105*105 || distance > 200*200 {
 				continue
 			}
 			shade := color.RGBA{222, 227, 233, 255}
@@ -44,6 +44,31 @@ func writeChart(output io.Writer, rows []dto.ScanReportStatistic) error {
 				}
 			}
 			canvas.SetRGBA(x, y, shade)
+		}
+	}
+	maxCount := 0
+	for _, row := range rows {
+		if row.Count > maxCount {
+			maxCount = row.Count
+		}
+	}
+	for i, row := range rows {
+		y := 48 + i*58
+		if y+24 > 450 {
+			break
+		}
+		barWidth := 0
+		if maxCount > 0 && row.Count > 0 {
+			barWidth = int(450 * float64(row.Count) / float64(maxCount))
+		}
+		for py := y; py < y+24; py++ {
+			for px := 480; px < 930; px++ {
+				shade := color.RGBA{232, 236, 240, 255}
+				if px < 480+barWidth {
+					shade = palette[i%len(palette)]
+				}
+				canvas.SetRGBA(px, py, shade)
+			}
 		}
 	}
 	return png.Encode(output, canvas)

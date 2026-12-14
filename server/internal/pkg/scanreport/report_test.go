@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/xml"
 	"errors"
+	"image/color"
 	"image/png"
 	"io"
 	"path"
@@ -87,10 +88,13 @@ func TestScanReportWordPackageAndUntrustedText(t *testing.T) {
 	if strings.Contains(document, attack) || strings.Contains(document, "<w:hyperlink") {
 		t.Fatal("finding text injected XML")
 	}
-	for _, want := range []string{"&lt;/w:t&gt;", "{{x .Company}}", "第二条漏洞", "other.example.test:8443", "<w:br/>"} {
+	for _, want := range []string{"&lt;/w:t&gt;", "{{x .Company}}", "第二条漏洞", "other.example.test:8443", "2 资产探测结果", "4.1 目标风险等级评判标准", "<w:br/>"} {
 		if !strings.Contains(document, want) {
 			t.Errorf("missing %q", want)
 		}
+	}
+	if strings.Contains(document, "右键此处文字") {
+		t.Fatal("table of contents placeholder was not replaced")
 	}
 	for _, unwanted := range []string{"duxiaoman.com", "CT-638", "2026-11-25", "Cookie HTTPOnly", "pwn magic", "{{range", "{{报告名称}}"} {
 		for name, data := range parts {
@@ -113,5 +117,26 @@ func TestScanReportPropagatesCancellationAndWriteFailure(t *testing.T) {
 	cancel()
 	if err := Write(ctx, io.Discard, dto.ScanReport{}); !errors.Is(err, context.Canceled) {
 		t.Fatalf("cancellation: %v", err)
+	}
+}
+
+func TestScanReportChartShowsRankedComparison(t *testing.T) {
+	var output bytes.Buffer
+	rows := []dto.ScanReportStatistic{{Name: "第一类", Count: 8}, {Name: "第二类", Count: 4}}
+	if err := writeChart(&output, rows); err != nil {
+		t.Fatal(err)
+	}
+	chart, err := png.Decode(bytes.NewReader(output.Bytes()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := chart.At(500, 60); got != (color.RGBA{220, 70, 64, 255}) {
+		t.Fatalf("top ranked bar color = %v", got)
+	}
+	if got := chart.At(940, 60); got != (color.RGBA{255, 255, 255, 255}) {
+		t.Fatalf("top ranked bar track = %v", got)
+	}
+	if got := chart.At(700, 118); got != (color.RGBA{242, 151, 48, 255}) {
+		t.Fatalf("second ranked bar color = %v", got)
 	}
 }

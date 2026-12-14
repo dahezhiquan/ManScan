@@ -49,6 +49,9 @@ func writeParts(ctx context.Context, archive *zip.Writer, source *zip.Reader, re
 			return err
 		}
 		if part.Name == "word/document.xml" || part.Name == "word/header1.xml" {
+			if part.Name == "word/document.xml" {
+				data = populateTableOfContents(data)
+			}
 			tpl, err := template.New(part.Name).Option("missingkey=error").Funcs(template.FuncMap{"x": xmlText}).Parse(string(data))
 			if err != nil {
 				return err
@@ -73,6 +76,24 @@ func writeParts(ctx context.Context, archive *zip.Writer, source *zip.Reader, re
 		}
 	}
 	return nil
+}
+
+func populateTableOfContents(document []byte) []byte {
+	const placeholder = `<w:t>右键此处文字--&gt;点击“更新域”，以呈现目录。</w:t>`
+	sections := []string{
+		"1 综述信息", "1.1 任务信息", "1.2 资产统计", "1.2.1 资产风险分布", "1.2.2 操作系统统计", "1.2.3 服务类型统计",
+		"1.3 风险结果统计", "1.3.1 漏洞 TOP5", "1.3.2 漏洞类型 TOP5", "1.3.3 漏洞风险分布", "1.3.3.1 漏洞风险分布总览", "1.3.3.2 资产漏洞分布",
+		"2 资产探测结果", "3 漏洞列表", "4 参考标准", "4.1 目标风险等级评判标准", "免责声明",
+	}
+	var entries strings.Builder
+	for i, section := range sections {
+		if i > 0 {
+			entries.WriteString("</w:t><w:br/><w:t>")
+		}
+		entries.WriteString(section)
+	}
+	replacement := []byte("<w:t>" + entries.String() + "</w:t>")
+	return bytes.Replace(document, []byte(placeholder), replacement, 1)
 }
 
 type contextWriter struct {

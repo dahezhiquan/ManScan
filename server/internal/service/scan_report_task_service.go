@@ -72,6 +72,9 @@ func (s *scanReportTaskService) Create(ctx context.Context, scanID int64) (*dto.
 	if scanID <= 0 {
 		return nil, ErrInvalidScanReportQuery
 	}
+	if err := os.MkdirAll(s.directory, 0700); err != nil {
+		return nil, err
+	}
 	scan, err := s.scans.FindByID(ctx, scanID)
 	if err != nil {
 		return nil, err

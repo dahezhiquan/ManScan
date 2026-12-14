@@ -64,9 +64,15 @@ func newReportTaskTestService(t *testing.T, generator ScanReportGenerator) *scan
 func TestScanReportTaskCreateGenerateDownloadAndDelete(t *testing.T) {
 	ctx := context.Background()
 	s := newReportTaskTestService(t, nil)
+	if err := os.RemoveAll(s.directory); err != nil {
+		t.Fatal(err)
+	}
 	task, err := s.Create(ctx, 42)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Join(s.directory, task.ID)); err != nil || !info.IsDir() {
+		t.Fatalf("report task directory missing: info=%v err=%v", info, err)
 	}
 	if task.Status != "queued" || task.TaskName != "示例任务" || task.CreatedAt.IsZero() || task.FinishedAt != nil || task.DownloadURL != "" {
 		t.Fatalf("queued metadata: %+v", task)
