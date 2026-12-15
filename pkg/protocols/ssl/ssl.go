@@ -147,6 +147,7 @@ func (request *Request) Compile(options *protocols.ExecutorOptions) error {
 
 	tlsxOptions := &clients.Options{
 		ScanMode:          request.ScanMode,
+		Cert:              true,
 		Expired:           true,
 		SelfSigned:        true,
 		Revoked:           true,
@@ -255,7 +256,7 @@ func (request *Request) ExecuteWithResults(input *contextargs.Context, dynamicVa
 
 	timeStart := time.Now()
 	requestOptions.Progress.IncrementActualRequests()
-	response, err := request.tlsx.Connect(host, hostIp, port)
+	tlsResponse, err := request.tlsx.Connect(host, hostIp, port)
 	duration := time.Since(timeStart)
 	if err != nil {
 		requestOptions.Output.Request(requestOptions.TemplateID, input.MetaInput.Input, request.Type().String(), err)
@@ -277,7 +278,9 @@ func (request *Request) ExecuteWithResults(input *contextargs.Context, dynamicVa
 		}
 	}
 
-	jsonData, _ := json.Marshal(response)
+	responseWithPublicKey := withCertificatePublicKey(tlsResponse)
+	response := responseWithPublicKey.Response
+	jsonData, _ := json.Marshal(responseWithPublicKey)
 	jsonDataString := string(jsonData)
 
 	data := make(map[string]interface{})
@@ -337,6 +340,17 @@ func (request *Request) ExecuteWithResults(input *contextargs.Context, dynamicVa
 		data[tag] = f.Value()
 	}
 
+	for name, value := range map[string]string{
+		"public_key_algorithm": responseWithPublicKey.PublicKeyAlgorithm,
+		"public_key_oid":       responseWithPublicKey.PublicKeyOID,
+		"public_key_curve":     responseWithPublicKey.PublicKeyCurve,
+	} {
+		if value != "" {
+			request.options.AddTemplateVar(input.MetaInput, request.Type(), request.ID, name, value)
+			data[name] = value
+		}
+	}
+
 	// add response fields ^ to template context and merge templatectx variables to output event
 	if request.options.HasTemplateCtx(input.MetaInput) {
 		data = generators.MergeMaps(data, request.options.GetTemplateCtx(input.MetaInput).GetAll())
@@ -360,34 +374,37 @@ func (request *Request) ExecuteWithResults(input *contextargs.Context, dynamicVa
 // description. Multiple definitions are separated by commas.
 // Definitions not having a name (generated on runtime) are prefixed & suffixed by <>.
 var RequestPartDefinitions = map[string]string{
-	"template-id":      "ID of the template executed",
-	"template-info":    "Info Block of the template executed",
-	"template-path":    "Path of the template executed",
-	"host":             "Host is the input to the template",
-	"port":             "Port is the port of the host",
-	"matched":          "Matched is the input which was matched upon",
-	"type":             "Type is the type of request made",
-	"timestamp":        "Timestamp is the time when the request was made",
-	"duration":         "Protocol operation duration in seconds",
-	"response":         "JSON SSL protocol handshake details",
-	"cipher":           "Cipher is the encryption algorithm used",
-	"domains":          "Domains are the list of domain names in the certificate",
-	"fingerprint_hash": "Fingerprint hash is the unique identifier of the certificate",
-	"ip":               "IP is the IP address of the server",
-	"issuer_cn":        "Issuer CN is the common name of the certificate issuer",
-	"issuer_dn":        "Issuer DN is the distinguished name of the certificate issuer",
-	"issuer_org":       "Issuer organization is the organization of the certificate issuer",
-	"not_after":        "Timestamp after which the remote cert expires",
-	"not_before":       "Timestamp before which the certificate is not valid",
-	"probe_status":     "Probe status indicates if the probe was successful",
-	"serial":           "Serial is the serial number of the certificate",
-	"sni":              "SNI is the server name indication used in the handshake",
-	"subject_an":       "Subject AN is the list of subject alternative names",
-	"subject_cn":       "Subject CN is the common name of the certificate subject",
-	"subject_dn":       "Subject DN is the distinguished name of the certificate subject",
-	"subject_org":      "Subject organization is the organization of the certificate subject",
-	"tls_connection":   "TLS connection is the type of TLS connection used",
-	"tls_version":      "TLS version is the version of the TLS protocol used",
+	"template-id":          "ID of the template executed",
+	"template-info":        "Info Block of the template executed",
+	"template-path":        "Path of the template executed",
+	"host":                 "Host is the input to the template",
+	"port":                 "Port is the port of the host",
+	"matched":              "Matched is the input which was matched upon",
+	"type":                 "Type is the type of request made",
+	"timestamp":            "Timestamp is the time when the request was made",
+	"duration":             "Protocol operation duration in seconds",
+	"response":             "JSON SSL protocol handshake details",
+	"cipher":               "Cipher is the encryption algorithm used",
+	"domains":              "Domains are the list of domain names in the certificate",
+	"fingerprint_hash":     "Fingerprint hash is the unique identifier of the certificate",
+	"ip":                   "IP is the IP address of the server",
+	"issuer_cn":            "Issuer CN is the common name of the certificate issuer",
+	"issuer_dn":            "Issuer DN is the distinguished name of the certificate issuer",
+	"issuer_org":           "Issuer organization is the organization of the certificate issuer",
+	"not_after":            "Timestamp after which the remote cert expires",
+	"not_before":           "Timestamp before which the certificate is not valid",
+	"probe_status":         "Probe status indicates if the probe was successful",
+	"public_key_algorithm": "Known algorithm of the leaf certificate's public key",
+	"public_key_oid":       "Algorithm identifier of the leaf certificate's public key",
+	"public_key_curve":     "Known named curve of the leaf certificate's public key",
+	"serial":               "Serial is the serial number of the certificate",
+	"sni":                  "SNI is the server name indication used in the handshake",
+	"subject_an":           "Subject AN is the list of subject alternative names",
+	"subject_cn":           "Subject CN is the common name of the certificate subject",
+	"subject_dn":           "Subject DN is the distinguished name of the certificate subject",
+	"subject_org":          "Subject organization is the organization of the certificate subject",
+	"tls_connection":       "TLS connection is the type of TLS connection used",
+	"tls_version":          "TLS version is the version of the TLS protocol used",
 }
 
 // Match performs matching operation for a matcher on model and returns:

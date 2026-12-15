@@ -1,3 +1,10 @@
+## 2026-12-15 17:40 SSL 模板可读取服务端证书公钥算法
+
+- 变动目录：`pkg/protocols/ssl/`。
+- `certificate.go`：从叶子证书的 `SubjectPublicKeyInfo` 解析公钥算法标识符和命名曲线；未知算法仍提供 OID，不使用签发者的签名算法推断，也不把证书 PEM 加入扫描输出。
+- `ssl.go`：将 `public_key_algorithm`、`public_key_oid`、`public_key_curve` 提供给 SSL 响应 JSON、匹配器、提取器和 Flow，复用原有 TLS 探测。
+- `ssl_test.go`：用本地 TLS 服务验证 RSA、EC 和 Ed25519 证书字段，其中 EC 和 Ed25519 证书由 RSA CA 签发，覆盖公钥算法与证书签名算法不同的场景。
+
 ## 2026-12-14 10:44 自动映射漏洞扫描复用指纹阶段 TCP 端口失败结果
 
 - 变动目录：`pkg/protocols/common/automaticscan/`。
