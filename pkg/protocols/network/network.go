@@ -61,12 +61,12 @@ type Request struct {
 	//   Inputs contains inputs for the network socket
 	Inputs []*Input `yaml:"inputs,omitempty" json:"inputs,omitempty" jsonschema:"title=inputs for the network request,description=Inputs contains any input/output for the current request"`
 	// description: |
-	//   Port is the port to send network requests to. this acts as default port but is overridden if target/input contains
-	// non-http(s) ports like 80,8080,8081 etc. Supports both numeric ports and IANA service names (e.g. ftp, ssh, smtp).
+	//   Port supplies default ports only when the target has no explicit port.
+	// Explicit target ports are preserved, including ports in URLs. Supports numeric ports and IANA service names (e.g. ftp, ssh, smtp).
 	Port string `yaml:"port,omitempty" json:"port,omitempty" jsonschema:"title=port to send requests to,description=Port to send network requests to. Supports numeric ports and service names (e.g. ftp\\, ssh\\, smtp),oneof_type=string;integer"`
 
 	// description:	|
-	//	ExcludePorts is the list of ports to exclude from being scanned . It is intended to be used with `Port` field and contains a list of ports which are ignored/skipped
+	//	ExcludePorts is retained for compatibility with older templates. It no longer overrides explicit target ports.
 	ExcludePorts string `yaml:"exclude-ports,omitempty" json:"exclude-ports,omitempty" jsonschema:"title=exclude ports from being scanned,description=Exclude ports from being scanned"`
 	// description: |
 	//   ReadSize is the size of response to read at the end

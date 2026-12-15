@@ -2,6 +2,7 @@ package javascript_test
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"testing"
 	"time"
@@ -19,6 +20,43 @@ import (
 	"github.com/projectdiscovery/ratelimit"
 	"github.com/stretchr/testify/require"
 )
+
+func TestExecuteWithResultsUsesExplicitOrTemplatePort(t *testing.T) {
+	options := testutils.DefaultOptions.Copy()
+	options.ExecutionId = "javascript-target-port-test"
+	testutils.Init(options)
+	t.Cleanup(func() { testutils.Cleanup(options) })
+	opts := testutils.NewMockExecuterOptions(options, &testutils.TemplateInfo{ID: "target-port-test"})
+	opts.JsCompiler = templates.GetJsCompiler()
+	opts.Verified = true
+	request := &javascript.Request{
+		Args: map[string]interface{}{"Port": "443"},
+		Code: `Export(String(Port));`,
+	}
+	require.NoError(t, request.Compile(opts))
+	for _, tc := range []struct{ input, port string }{
+		{"https://example.test:8443/path", "8443"},
+		{"http://example.test:80", "80"},
+		{"example.test:8080", "8080"},
+		{"https://example.test", "443"},
+		{"example.test", "443"},
+		{"udp://example.test:4500", "4500"},
+		{"udp://example.test", "443"},
+		{"https://[2001:db8::1]:8443/path", "8443"},
+		{"udp://[2001:db8::1]", "443"},
+	} {
+		t.Run(tc.input, func(t *testing.T) {
+			target := contextargs.NewWithInput(t.Context(), tc.input)
+			callbacks := 0
+			require.NoError(t, request.ExecuteWithResults(target, nil, nil, func(event *output.InternalWrappedEvent) {
+				callbacks++
+				require.Equal(t, tc.port, fmt.Sprint(event.InternalEvent["response"]))
+			}))
+			require.Equal(t, 1, callbacks)
+			require.Equal(t, tc.input, target.MetaInput.Input, "execution must not mutate the shared target")
+		})
+	}
+}
 
 var (
 	testcases = []string{

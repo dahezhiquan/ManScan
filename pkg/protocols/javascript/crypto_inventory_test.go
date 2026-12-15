@@ -102,11 +102,23 @@ func TestCryptoInventoryTemplates(t *testing.T) {
 					require.NoError(t, err)
 					var got []map[string]any
 					require.NoError(t, json.Unmarshal([]byte(response), &got))
-					require.Len(t, got, tc.count)
+					certCount, chainCount := 0, 0
 					for _, item := range got {
+						if item["protocol"] != nil {
+							require.NotEmpty(t, item["certificate_chains"])
+							chainCount++
+							continue
+						}
+						certCount++
 						require.Len(t, item, 2)
 						require.NotEmpty(t, item["sha256"])
 						require.NotEmpty(t, item["public_key"])
+					}
+					require.Equal(t, tc.count, certCount)
+					if tc.count > 0 {
+						require.Equal(t, 2, chainCount)
+					} else {
+						require.Empty(t, got)
 					}
 					require.NotContains(t, response, "unrelated.example.test")
 					data := map[string]any{"response": response}
@@ -124,6 +136,9 @@ func TestCryptoInventoryTemplates(t *testing.T) {
 			}
 		})
 		t.Run("key-exchange"+suffix, func(t *testing.T) { testInventoryKeyExchange(t, tmpl.RequestsJavascript[0], suffix) })
+		if suffix != "-ikev2" {
+			t.Run("certificate-details"+suffix, func(t *testing.T) { testInventoryCertificateDetails(t, tmpl.RequestsJavascript[0], suffix) })
+		}
 		if suffix != "" {
 			continue
 		}
@@ -236,6 +251,10 @@ func testSSHInventoryTemplate(t *testing.T, request *javascript.Request) {
 				HostKeys      []cryptoinventory.PublicKey `json:"host_keys"`
 				NegotiatedKex []string                    `json:"negotiated_kex"`
 				OfferedKex    []string                    `json:"offered_kex"`
+				Versions      []struct {
+					Version       string   `json:"version"`
+					NegotiatedKex []string `json:"negotiated_kex"`
+				} `json:"versions"`
 			}
 			require.NoError(t, json.Unmarshal([]byte(response), &got))
 			require.Len(t, got, 1)
@@ -250,6 +269,9 @@ func testSSHInventoryTemplate(t *testing.T, request *javascript.Request) {
 			require.ElementsMatch(t, []string{"ssh-ed25519", "ecdsa-sha2-nistp256"}, algorithms)
 			require.NotEmpty(t, got[0].NegotiatedKex)
 			require.NotEmpty(t, got[0].OfferedKex)
+			require.Len(t, got[0].Versions, 1)
+			require.Equal(t, "SSH 2.0", got[0].Versions[0].Version)
+			require.ElementsMatch(t, got[0].NegotiatedKex, got[0].Versions[0].NegotiatedKex)
 			require.NotNil(t, event.OperatorsResult)
 			require.True(t, event.OperatorsResult.Matched)
 			require.Len(t, event.OperatorsResult.OutputExtracts, 1)
@@ -277,6 +299,50 @@ func runInventoryProjection(t *testing.T, code string, input any) string {
 	return response
 }
 
+func testInventoryCertificateDetails(t *testing.T, request *javascript.Request, suffix string) {
+	t.Helper()
+	protocol := map[string]string{"": "tls", "-quic": "quic", "-dtls": "dtls"}[suffix]
+	leafCA, issuerCA := false, true
+	leaf := cryptoinventory.Certificate{SHA256: "leaf-fingerprint", PublicKey: cryptoinventory.PublicKey{Algorithm: "EC"},
+		CertificateMetadata: cryptoinventory.CertificateMetadata{SignatureAlgorithm: "SHA256-RSA", NotBefore: "2025-01-01T00:00:00Z", NotAfter: "2030-01-01T00:00:00Z", IsCA: &leafCA}}
+	issuer := cryptoinventory.Certificate{SHA256: "issuer-fingerprint", PublicKey: cryptoinventory.PublicKey{Algorithm: "RSA"},
+		CertificateMetadata: cryptoinventory.CertificateMetadata{SignatureAlgorithm: "SHA384-RSAPSS", IsCA: &issuerCA}}
+	unknown := cryptoinventory.Certificate{SHA256: "unknown-fingerprint", PublicKey: cryptoinventory.PublicKey{OID: "1.2.3.4"}}
+	first := cryptoinventory.Evidence{Protocol: protocol, Certificates: []cryptoinventory.Certificate{leaf, issuer, unknown}}
+	report := cryptoinventory.Report{Evidence: []cryptoinventory.Evidence{
+		first, first,
+		{Protocol: protocol, Certificates: []cryptoinventory.Certificate{leaf, unknown}},
+		// Same certificate can be the leaf in another observation. Local IDs are
+		// scoped to each summary row and must never become output references.
+		{Protocol: protocol, ServerName: "example.test", Certificates: []cryptoinventory.Certificate{issuer}},
+	}}
+	want, err := json.Marshal([]any{
+		map[string]any{"sha256": leaf.SHA256, "public_key": leaf.PublicKey, "signature_algorithm": "SHA256-RSA", "not_before": leaf.NotBefore, "not_after": leaf.NotAfter, "is_ca": false},
+		map[string]any{"sha256": issuer.SHA256, "public_key": issuer.PublicKey, "signature_algorithm": "SHA384-RSAPSS", "is_ca": true},
+		map[string]any{"sha256": unknown.SHA256, "public_key": unknown.PublicKey},
+		map[string]any{"protocol": protocol, "certificate_chains": [][]map[string]string{
+			{{"sha256": leaf.SHA256, "role": "leaf"}, {"sha256": issuer.SHA256, "role": "ca"}, {"sha256": unknown.SHA256, "role": "chain"}},
+			{{"sha256": leaf.SHA256, "role": "leaf"}, {"sha256": unknown.SHA256, "role": "chain"}},
+			{{"sha256": issuer.SHA256, "role": "leaf"}},
+		}},
+	})
+	require.NoError(t, err)
+	for name, input := range map[string]any{"raw": report, "summary": report.Summary()} {
+		t.Run(name, func(t *testing.T) {
+			response := runInventoryProjection(t, request.Code, input)
+			require.JSONEq(t, string(want), response)
+			require.NotContains(t, response, `"id"`)
+		})
+	}
+	// A missing ID must not shift the CA into the first (leaf) position.
+	incomplete := report.Summary()
+	incomplete.Evidence = incomplete.Evidence[:1]
+	incomplete.Evidence[0].CertificateChains = []cryptoinventory.SummaryChain{{Certificates: []string{"missing", "c2"}}}
+	response := runInventoryProjection(t, request.Code, incomplete)
+	require.NotContains(t, response, "certificate_chains")
+	require.Contains(t, response, issuer.SHA256)
+}
+
 func testTLSInventoryTemplate(t *testing.T, request *javascript.Request, config *tls.Config, rsaExchange bool) {
 	server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	server.Config.ErrorLog = log.New(io.Discard, "", 0)
@@ -300,10 +366,17 @@ func testTLSInventoryTemplate(t *testing.T, request *javascript.Request, config 
 	}))
 	require.Equal(t, 1, callbacks)
 	require.Len(t, results, 2, "one certificate and one deduplicated exchange list")
-	require.Len(t, results[0], 2)
+	require.Len(t, results[0], 6)
 	require.NotEmpty(t, results[0]["sha256"])
 	require.NotEmpty(t, results[0]["public_key"])
-	require.Len(t, results[1], 2)
+	require.NotEmpty(t, results[0]["signature_algorithm"])
+	for _, field := range []string{"not_before", "not_after"} {
+		_, err := time.Parse(time.RFC3339, results[0][field].(string))
+		require.NoError(t, err)
+	}
+	require.Len(t, results[1], 4)
+	require.NotEmpty(t, results[1]["certificate_chains"])
+	require.NotEmpty(t, results[1]["versions"])
 	require.Equal(t, "tls", results[1]["protocol"])
 	require.NotEmpty(t, results[1]["negotiated_kex"])
 	if rsaExchange {
@@ -320,6 +393,9 @@ func testInventoryKeyExchange(t *testing.T, request *javascript.Request, suffix 
 			status, version, algorithm, field := "negotiated", "TLS 1.3", "X25519", "negotiated_kex"
 			if protocol == "dtls" {
 				version, algorithm = "DTLS 1.2", "ECDHE (curve unavailable)"
+			}
+			if protocol == "quic" {
+				version = "v1"
 			}
 			if protocol == "ikev2" {
 				status, version, algorithm, field = "key_exchange_received", "IKEv2", "ECP-256 (group 19)", "received_kex"
@@ -345,7 +421,11 @@ func testInventoryKeyExchange(t *testing.T, request *javascript.Request, suffix 
 			for name, input := range map[string]any{"raw": report, "summary": report.Summary()} {
 				t.Run(name, func(t *testing.T) {
 					response := runInventoryProjection(t, request.Code, input)
-					want, err := json.Marshal([]map[string]any{{"protocol": protocol, field: expected}})
+					versions := []map[string]any{{"version": version, field: []string{algorithm}}}
+					if suffix == "" {
+						versions = append(versions, map[string]any{"version": "TLS 1.2", field: []string{"RSA", "ECDHE (curve unavailable)"}})
+					}
+					want, err := json.Marshal([]map[string]any{{"protocol": protocol, field: expected, "versions": versions}})
 					require.NoError(t, err)
 					require.JSONEq(t, string(want), response)
 					matched, _ := request.Match(map[string]any{"response": response}, request.CompiledOperators.Matchers[0])

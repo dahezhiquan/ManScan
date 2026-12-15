@@ -159,6 +159,29 @@ func TestInventoryRejectsOtherSNIWithoutDialing(t *testing.T) {
 	}
 }
 
+func TestTLSInventoryEnumeratesGroupsIndependently(t *testing.T) {
+	cert := testCertificates(t)[1]
+	for _, version := range []uint16{tls.VersionTLS12, tls.VersionTLS13} {
+		t.Run(tls.VersionName(version), func(t *testing.T) {
+			groups := tlsGroups(version)
+			config := &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: version, MaxVersion: version, CurvePreferences: groups}
+			listener := testTCPServer(t, func(conn net.Conn) { _ = tls.Server(conn, config).Handshake() })
+			report := testScan(t, listener.Addr().String(), Options{Protocol: "tls", MaxAttempts: 64, BudgetSeconds: 15})
+			observed := map[string]bool{}
+			for _, e := range report.Evidence {
+				if e.Status == "negotiated" {
+					observed[e.KeyExchange] = true
+				}
+			}
+			for _, group := range groups {
+				require.True(t, observed[group.String()], "missing %s", group)
+			}
+			require.Len(t, observed, len(groups))
+			require.False(t, report.Truncated)
+		})
+	}
+}
+
 func TestIPInventoryDoesNotExpandSAN(t *testing.T) {
 	cert := testCertificates(t)[1]
 	var mu sync.Mutex
@@ -203,6 +226,29 @@ func TestCertificateUnknownOIDAndKeyIdentity(t *testing.T) {
 	require.NotEqual(t, original.SHA256, parsed.SHA256)
 	require.NotEmpty(t, parsed.PublicKey.SPKISHA256)
 	require.NotEmpty(t, ReadCertificate([]byte{0x30, 0xff}, 0).Error)
+}
+
+// deadlinePendingContext models the interval between a socket deadline firing
+// and the context timer publishing cancellation.
+type deadlinePendingContext struct {
+	context.Context
+	deadline time.Time
+}
+
+func (c deadlinePendingContext) Deadline() (time.Time, bool) { return c.deadline, true }
+
+func TestBudgetDeadlineBeforeCancellation(t *testing.T) {
+	ctx := deadlinePendingContext{Context: context.Background(), deadline: time.Now().Add(-time.Second)}
+	require.NoError(t, ctx.Err())
+	s := &scanner{ctx: ctx, opts: Options{MaxAttempts: 1}, dial: func(context.Context, string, string) (net.Conn, error) {
+		t.Fatal("expired budget must not dial")
+		return nil, errors.New("unexpected dial")
+	}}
+	require.True(t, s.finish().Truncated)
+	_, _, closeConn, err := s.connect("tcp")
+	defer closeConn()
+	require.ErrorIs(t, err, errBudget)
+	require.Zero(t, s.report.Attempts)
 }
 
 func TestBudgetCancellationAndValidation(t *testing.T) {

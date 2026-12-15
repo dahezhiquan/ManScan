@@ -189,7 +189,7 @@ func TestNetworkCountsHostErrorSkipsAsCompleted(t *testing.T) {
 
 func TestNetworkMultiPortSkipsPrecheckForFixedTargetPort(t *testing.T) {
 	request := &Request{ports: []string{"6379", "6380"}}
-	for _, input := range []string{"127.0.0.1:1", "http://127.0.0.1:12345"} {
+	for _, input := range []string{"127.0.0.1:1", "http://127.0.0.1:12345", "http://127.0.0.1:80", "https://127.0.0.1:8443"} {
 		t.Run(input, func(t *testing.T) {
 			ports, err := request.getOpenPorts(contextargs.NewWithInput(context.Background(), input))
 			require.NoError(t, err)
@@ -217,7 +217,7 @@ func TestNetworkMultiPortPrechecksWhenTemplateChangesTargetPort(t *testing.T) {
 	})
 	require.NoError(t, request.Compile(executerOpts))
 
-	for _, input := range []string{"127.0.0.1", "http://127.0.0.1:80"} {
+	for _, input := range []string{"127.0.0.1", "http://127.0.0.1"} {
 		t.Run(input, func(t *testing.T) {
 			ports, err := request.getOpenPorts(contextargs.NewWithInput(context.Background(), input))
 			require.NoError(t, err)
@@ -239,7 +239,9 @@ func TestNetworkEstimatedRequestsForFixedPort(t *testing.T) {
 	}{
 		{input: "127.0.0.1:8379", want: 2},
 		{input: "http://127.0.0.1:12345", want: 2},
-		{input: "http://127.0.0.1:80", want: 4},
+		{input: "http://127.0.0.1:80", want: 2},
+		{input: "https://127.0.0.1:8443", want: 2},
+		{input: "http://127.0.0.1", want: 4},
 		{input: "127.0.0.1", want: 4},
 	} {
 		t.Run(test.input, func(t *testing.T) {

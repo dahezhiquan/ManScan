@@ -36,6 +36,7 @@ type ProtocolSummary struct {
 
 // SummaryCertificate omits SANs and chain position, which belongs to SummaryChain.
 type SummaryCertificate struct {
+	CertificateMetadata
 	ID        string    `json:"id"`
 	SHA256    string    `json:"sha256"`
 	PublicKey PublicKey `json:"public_key"`
@@ -188,7 +189,7 @@ func (b *summaryBuilder) addChain(certs []Certificate) string {
 		if !ok {
 			id = fmt.Sprintf("c%d", len(b.result.Certificates)+1)
 			b.certs[cert.SHA256] = id
-			b.result.Certificates = append(b.result.Certificates, SummaryCertificate{ID: id, SHA256: cert.SHA256, PublicKey: cert.PublicKey, Error: cert.Error})
+			b.result.Certificates = append(b.result.Certificates, SummaryCertificate{CertificateMetadata: cert.CertificateMetadata, ID: id, SHA256: cert.SHA256, PublicKey: cert.PublicKey, Error: cert.Error})
 		}
 		ids = append(ids, id)
 	}

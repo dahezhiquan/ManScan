@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"math/big"
+	"time"
 )
 
 // PublicKey identifies the subject key, not its issuer's signature key.
@@ -24,8 +25,18 @@ type PublicKey struct {
 	SPKISHA256 string `json:"spki_sha256,omitempty"`
 }
 
+// CertificateMetadata describes the certificate, independently of its subject key.
+// IsCA is absent when Basic Constraints could not be parsed reliably.
+type CertificateMetadata struct {
+	SignatureAlgorithm string `json:"signature_algorithm,omitempty"`
+	NotBefore          string `json:"not_before,omitempty"`
+	NotAfter           string `json:"not_after,omitempty"`
+	IsCA               *bool  `json:"is_ca,omitempty"`
+}
+
 // Certificate records each certificate actually sent by the peer in wire order.
 type Certificate struct {
+	CertificateMetadata
 	Position  int       `json:"position"`
 	SHA256    string    `json:"sha256"`
 	PublicKey PublicKey `json:"public_key"`
@@ -53,6 +64,13 @@ func ReadCertificate(der []byte, position int) Certificate {
 	if rest, err := asn1.Unmarshal(der, &cert); err != nil || len(rest) != 0 {
 		result.Error = "invalid certificate DER"
 		return result
+	}
+	// Preserve unknown signature identifiers; never infer them from the public key.
+	result.SignatureAlgorithm = cert.SignatureAlgorithm.Algorithm.String()
+	var validity struct{ NotBefore, NotAfter time.Time }
+	if rest, err := asn1.Unmarshal(cert.TBS.Validity.FullBytes, &validity); err == nil && len(rest) == 0 {
+		result.NotBefore = validity.NotBefore.UTC().Format(time.RFC3339)
+		result.NotAfter = validity.NotAfter.UTC().Format(time.RFC3339)
 	}
 	var spki struct {
 		Algorithm pkix.AlgorithmIdentifier
@@ -85,6 +103,11 @@ func ReadCertificate(der []byte, position int) Certificate {
 		}
 	}
 	if parsed, err := x509.ParseCertificate(der); err == nil {
+		if parsed.SignatureAlgorithm != x509.UnknownSignatureAlgorithm {
+			result.SignatureAlgorithm = parsed.SignatureAlgorithm.String()
+		}
+		isCA := parsed.IsCA
+		result.IsCA = &isCA
 		if bits := KeyBits(parsed.PublicKey); bits > 0 {
 			key.Bits = bits
 		}

@@ -47,6 +47,9 @@ func TestSSHInventoryAlternativeKeys(t *testing.T) {
 			require.NotEmpty(t, e.HostKey.SPKISHA256)
 			require.Equal(t, 256, e.HostKey.Bits)
 		}
+		if e.Status == "client_unsupported" {
+			continue
+		}
 		require.NotEmpty(t, e.OfferedKex)
 		require.NotEmpty(t, e.OfferedHostKeys)
 	}
@@ -93,4 +96,32 @@ func TestSSHOffersSurviveUnknownKexAndCipherErrors(t *testing.T) {
 			require.Nil(t, e.HostKey)
 		})
 	}
+}
+
+func TestSSHInventoryVerifiesEverySupportedOfferedKex(t *testing.T) {
+	_, key, err := ed25519.GenerateKey(rand.Reader)
+	require.NoError(t, err)
+	signer, err := sshserver.NewSignerFromKey(key)
+	require.NoError(t, err)
+	kex := []string{"curve25519-sha256@libssh.org", "ecdh-sha2-nistp256", "ecdh-sha2-nistp384", "ecdh-sha2-nistp521"}
+	config := &sshserver.ServerConfig{NoClientAuth: true, Config: sshserver.Config{KeyExchanges: kex}}
+	config.AddHostKey(signer)
+	listener := testTCPServer(t, func(conn net.Conn) {
+		client, _, _, err := sshserver.NewServerConn(conn, config)
+		if err == nil {
+			_ = client.Close()
+		}
+	})
+	report := testScan(t, listener.Addr().String(), Options{Protocol: "ssh", MaxAttempts: 64})
+	observed := map[string]bool{}
+	for _, e := range report.Evidence {
+		if e.Status == "negotiated" {
+			observed[e.KeyExchange] = true
+		}
+	}
+	for _, algorithm := range kex {
+		require.True(t, observed[algorithm], "missing %s", algorithm)
+	}
+	require.Len(t, observed, len(kex))
+	require.False(t, report.Truncated)
 }

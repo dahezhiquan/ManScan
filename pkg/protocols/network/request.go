@@ -208,9 +208,7 @@ func (request *Request) ExecuteWithResults(target *contextargs.Context, metadata
 
 	for portIndex, port := range ports {
 		input := target.Clone()
-		// use network port updates input with new port requested in template file
-		// and it is ignored if input port is not standard http(s) ports like 80,8080,8081 etc
-		// idea is to reduce redundant dials to http ports
+		// Apply the template default only when the input has no explicit port.
 		if err := input.UseNetworkPort(port, request.ExcludePorts); err != nil {
 			gologger.Debug().Msgf("Could not network port from constants: %s\n", err)
 		}

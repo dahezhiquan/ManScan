@@ -148,13 +148,19 @@ func Scan(ctx context.Context, host string, port int, opts Options, dial DialFun
 }
 
 func (s *scanner) finish() Report {
-	if s.ctx.Err() != nil {
+	if s.budgetExpired() {
 		s.report.Truncated = true
 	}
 	if s.report.Truncated {
 		s.limit("Enumeration stopped at an attempt or time limit; coverage is partial.")
 	}
 	return s.report
+}
+
+func (s *scanner) budgetExpired() bool {
+	// Socket deadlines may fire before the context timer publishes its error.
+	deadline, ok := s.ctx.Deadline()
+	return s.ctx.Err() != nil || (ok && !time.Now().Before(deadline))
 }
 
 func (s *scanner) limit(message string) {
@@ -192,7 +198,7 @@ func validName(name string) bool {
 }
 
 func (s *scanner) connect(network string) (net.Conn, context.Context, func(), error) {
-	if s.report.Attempts >= s.opts.MaxAttempts || s.ctx.Err() != nil {
+	if s.report.Attempts >= s.opts.MaxAttempts || s.budgetExpired() {
 		s.report.Truncated = true
 		return nil, s.ctx, func() {}, errBudget
 	}

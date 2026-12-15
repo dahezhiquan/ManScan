@@ -1,3 +1,40 @@
+## 2026-12-15 密码盘点补充版本关联、证书签名、有效期与证书链
+
+- `pkg/cryptoinventory/certificate.go`：新增共享证书元数据 `CertificateMetadata`，读取证书自身的签名算法及有效期，不从主体公钥类型推断签名算法。已识别签名输出包含散列/填充信息的名称（例如 `SHA256-RSAPSS`），未识别签名保留 OID；有效期使用 UTC RFC3339 字符串 `not_before`、`not_after`。`is_ca` 取自解析后的 Basic Constraints，无法解析时省略。
+- `pkg/cryptoinventory/summary.go`：去重汇总继续携带上述证书元数据，保留原始链的次序和内部引用，供模板转换成指纹关联。
+- `pkg/cryptoinventory/ssh.go`：已完成的 SSH-2 握手记录协议版本 `SSH 2.0`，使模板能够输出对应的已协商 KEX；失败或仅声明算法的记录不会进入版本协商列表。
+- 按用户要求修改外部 `manscan-templates/network/enumeration/` 的四个 `asymmetric-crypto-inventory*.yaml`：保留已有 JSON 数组、证书/公钥、算法汇总和 SSH 声明字段，新增 `versions`，其中每项包含 `version` 与 `negotiated_kex`（IKEv2 为 `received_kex`）。算法按版本独立去重；旧报告缺少版本时只保留原汇总，不猜测版本。
+- TLS/STARTTLS、QUIC、DTLS 的证书项新增 `signature_algorithm`、`not_before`、`not_after`、`is_ca`。协议项新增 `certificate_chains`，每条链是按服务端发送顺序排列的 `{sha256, role}` 数组：`leaf` 表示首张服务证书，后续已解析的 CA 为 `ca`，其他链成员为 `chain`。直接引用已有证书指纹，不输出内部临时 ID；同一证书在不同链中的角色分别保留。链成员缺失时不输出该链，避免将 CA 错当成服务证书；这些关系不代表信任验证或完整路径构建。
+- IKEv2 仍只输出认证前交换组证据，不生成未采集的证书字段；四模板等级均为 `low`，标签和端口选择规则保持原状。本次未增加 SAN、SNI、ALPN、扫描统计或错误字段。
+- 新增 `pkg/cryptoinventory/certificate_test.go`：验证 EC 主体公钥与 RSA 签名的区分、SHA-1/RSA-PSS、未知签名 OID、UTC/GeneralizedTime 有效期、CA 属性、无效证书及汇总元数据保留。
+- `pkg/protocols/javascript/crypto_inventory_test.go`：验证四模板的版本分组、原始/汇总报告兼容、指纹关联、不同链角色、局部 ID 隔离、缺失成员、证书去重和实际 TLS/SSH 握手输出。
+- 验证：`go test ./pkg/cryptoinventory -count=1`、JavaScript 桥接相关定向测试及 `go test ./pkg/protocols/javascript -run '^TestCryptoInventoryTemplates$' -count=1` 均通过；四模板 YAML、`low` 等级、原标签、JSON 提取器及格式检查通过，完成本轮修改代码和模板的逐文件安全上报。
+- 生效方式：重新编译并替换 ManScan 扫描程序，同时更新四模板；旧扫描程序缺少新证书元数据时，模板会省略对应字段。
+
+## 2026-12-15 补充密码盘点的交换组枚举与 UDP 配置覆盖
+
+- `pkg/cryptoinventory/tls.go`：先探测 TLS 1.0–1.3 可用版本，再独立强制 X25519、P-256、P-384、P-521，TLS 1.3 额外探测 X25519MLKEM768；旧版曲线探测仅提供 ECDHE 套件，避免传统 RSA 握手被误判为曲线协商。继续枚举套件和签名能力，跳过基线中已获得的重复结果，交换组始终读取真实握手状态。
+- `pkg/cryptoinventory/ssh.go`：对服务端 KEXINIT 声明且本地 SSH 库支持的 KEX 逐项强制协商；不支持的算法保留声明并记录客户端限制，不提升为协商成功。主机公钥枚举复用已成功的 KEX，覆盖仅支持非默认 KEX 的服务。
+- `pkg/cryptoinventory/udp.go`：QUIC v1/v2 默认枚举可接受的 h3、doq、hq-interop，可通过 ALPN 覆盖候选；在已成功的应用协议下分别探测五种 TLS 1.3 交换组。DTLS 1.2 分别枚举 X25519、P-256、P-384 与八种证书认证套件，支持自定义 ALPN。
+- 新增 `pkg/cryptoinventory/dtls_curve.go`：有界采集 ServerKeyExchange 的三个曲线描述字节，处理分片、重传与冲突；只在库完成握手后使用实际曲线，校验其与请求一致。没有充分证据时保留曲线不可用状态，不从证书或请求推断。
+- `pkg/cryptoinventory/ike.go`、新增 `ike_proposal.go`：增加组 21（ECP-521），现覆盖组 14/19/20/21/31；扩展 AES-CBC/CTR/GCM 的 128/192/256 位提议、ChaCha20-Poly1305 及 SHA-1/SHA-2 PRF/完整性变换。AEAD 独立提议，严格验证服务端实际选中项属于对应提议；保留 Cookie 重试、NAT-T 及公钥校验，仍只提供未认证的 IKE_SA_INIT 证据。
+- `pkg/cryptoinventory/inventory.go`：同时检查上下文错误与实际截止时间，修复 socket 已超时但上下文取消尚未发布时漏标部分结果的问题，并阻止截止后的新拨号。
+- `pkg/cryptoinventory/inventory_test.go`、`ssh_test.go`、`udp_test.go`、`ike_test.go`、新增 `dtls_curve_test.go`：增加 TLS/SSH 多交换组、QUIC 非默认组与 ALPN、DTLS 实际曲线与 ALPN、DTLS 分片异常、IKE GCM-only 响应及提议负例、P-521 公钥、截止时间边界回归。
+- 按本次用户要求同步外部 `manscan-templates/network/enumeration/asymmetric-crypto-inventory*.yaml` 四个模板：更新实际能力说明，TCP 最大尝试次数 64→128、IKEv2 4→16，DTLS 新增 `crypto_alpn`。全部保持 `low`、原标签与精简证书/公钥/交换组 JSON 输出，显式目标端口优先规则保持不变。
+- 验证：密码盘点、JavaScript 桥接及四模板加载/投影/本地握手的定向测试通过；`go test -race ./pkg/cryptoinventory -count=1` 通过；预算相关测试连续 20 次通过。完成修改代码与模板的逐文件安全上报。
+- 生效方式与边界：需要重新构建并替换 ManScan 扫描程序，同时更新四模板。覆盖仍受连接/时间预算和客户端算法实现限制；未实现 TLS 有限域 DHE、DTLS 1.0/1.3、需 PSK 的 DTLS 服务和全部 IKE 组/变换，未探测到不代表服务端不支持。
+
+## 2026-12-15 显式目标端口优先于模板默认端口
+
+- `pkg/protocols/common/contextargs/contextargs.go`：`UseNetworkPort` 仅在输入未指定端口时应用模板默认值；URL 中显式指定的 80、443、8080、8443 等端口与裸 `host:port` 一样保留。移除保留端口替换规则，旧 `exclude-ports` 参数继续兼容接收，但不再改变显式目标端口。使用绝对地址解析保留单标签主机名；UDP 缺省端口补齐后保留 `udp://` 标记。
+- `pkg/protocols/javascript/js.go`：仅在 UDP 输入确有端口时覆盖模板候选端口，修正 `udp://主机` 未写端口时无法使用模板默认值的问题；同步端口处理注释。
+- `pkg/protocols/network/request.go`、`network.go`：同步网络请求端口优先级与旧参数兼容说明；现有端口预检、请求估算和执行复用公共端口选择逻辑。
+- `pkg/protocols/common/contextargs/contextargs_test.go`：回归覆盖显式 URL 端口、无端口 URL、路径中的冒号、单标签主机、IPv4/IPv6、UDP、旧排除参数及重复调用。
+- `pkg/protocols/javascript/js_test.go`：验证 JavaScript 实际收到的端口符合输入优先规则，并覆盖 UDP 缺省端口与共享目标不被修改。
+- `pkg/protocols/network/request_test.go`：验证显式 URL 端口跳过模板候选端口预检、请求估算按实际固定端口去重；无端口输入继续使用模板候选端口。
+- 验证：公共端口选择、UDP 输入、网络端口预检与请求估算、JavaScript 实际端口、四个密码盘点模板，以及自动扫描指纹端口缓存复用的定向测试全部通过。
+- 生效方式：重新构建并替换 ManScan 扫描程序；无需修改四个密码资产盘点模板。
+
 ## 2026-12-15 恢复 TLS 系列及 IKEv2 密钥交换输出
 
 - 直接修正外部 `manscan-templates/network/enumeration/` 中四个盘点模板的投影逻辑：TCP 模板恢复 TLS/六类 STARTTLS 的密钥交换，QUIC/DTLS 模板恢复已协商的交换组，使用按协议去重的 `negotiated_kex`；保留证书和此前恢复的 SSH 信息。只从成功协商的旧版 TLS 套件提取传统 RSA 密钥交换，不从 RSA 证书或 TLS 1.3 对称套件推断密钥交换；ECDHE 无具体曲线时明确标为曲线不可用。

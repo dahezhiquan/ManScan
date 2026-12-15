@@ -11,8 +11,8 @@ import (
 )
 
 func (s *scanner) scanIKE(natt bool) {
-	s.limit("IPsec evidence is limited to unauthenticated IKEv2 IKE_SA_INIT, groups 14/19/20/31 and AES-CBC-128 with SHA-256 PRF/integrity. It does not enumerate IKEv1, ESP/CHILD_SA, authentication keys or established tunnels.")
-	for _, group := range []uint16{19, 20, 31, 14} {
+	s.limit("IPsec evidence is limited to unauthenticated IKEv2 IKE_SA_INIT, groups 14/19/20/21/31 with AES-CBC/CTR/GCM and ChaCha20-Poly1305, SHA-1/SHA-2 PRFs and integrity transforms. It does not enumerate IKEv1, ESP/CHILD_SA, authentication keys or established tunnels.")
+	for _, group := range []uint16{19, 20, 31, 14, 21} {
 		if s.ctx.Err() != nil || s.report.Attempts >= s.opts.MaxAttempts {
 			s.report.Truncated = true
 			return
@@ -29,6 +29,8 @@ func ikeGroup(group uint16) string {
 		return "ECP-256"
 	case 20:
 		return "ECP-384"
+	case 21:
+		return "ECP-521"
 	case 31:
 		return "Curve25519"
 	default:
@@ -43,6 +45,8 @@ func ikeKey(group uint16) ([]byte, func([]byte) error, error) {
 		curve = ecdh.P256()
 	case 20:
 		curve = ecdh.P384()
+	case 21:
+		curve = ecdh.P521()
 	case 31:
 		curve = ecdh.X25519()
 	case 14:
@@ -90,23 +94,6 @@ func ikePayload(next byte, body []byte) []byte {
 	b[0] = next
 	binary.BigEndian.PutUint16(b[2:], uint16(len(body)+4))
 	return append(b, body...)
-}
-
-func ikeProposal(group uint16) []byte {
-	var transforms []byte
-	for i, t := range [][2]uint16{{1, 12}, {2, 5}, {3, 12}, {4, group}} {
-		b := []byte{3, 0, 0, 8, byte(t[0]), 0, byte(t[1] >> 8), byte(t[1])}
-		if i == 3 {
-			b[0] = 0
-		}
-		if i == 0 {
-			b[3] = 12
-			b = append(b, 0x80, 0x0e, 0, 128)
-		}
-		transforms = append(transforms, b...)
-	}
-	proposal := []byte{0, 0, 0, byte(8 + len(transforms)), 1, 1, 0, 4}
-	return append(proposal, transforms...)
 }
 
 func ikeRequest(group uint16, public []byte) ([]byte, error) {
@@ -270,7 +257,8 @@ func parseIKE(packet, spi []byte, group uint16, validate func([]byte) error, e *
 	if bytes.Equal(packet[8:16], make([]byte, 8)) || len(nonce) < 16 || len(nonce) > 256 || len(ke) < 4 || binary.BigEndian.Uint16(ke) != group {
 		return nil, errors.New("incomplete IKE key exchange")
 	}
-	if err := validateIKEProposal(sa, group); err != nil {
+	selected, err := validateIKEProposal(sa, group)
+	if err != nil {
 		return nil, err
 	}
 	if err := validate(ke[4:]); err != nil {
@@ -278,46 +266,6 @@ func parseIKE(packet, spi []byte, group uint16, validate func([]byte) error, e *
 	}
 	e.Status = "key_exchange_received"
 	e.KeyExchange = ikeGroup(group)
-	e.Cipher = "AES-CBC-128 / PRF-HMAC-SHA2-256 / AUTH-HMAC-SHA2-256-128"
+	e.Cipher = selected
 	return nil, nil
-}
-
-func validateIKEProposal(sa []byte, group uint16) error {
-	if len(sa) < 8 || sa[0] != 0 || int(binary.BigEndian.Uint16(sa[2:])) != len(sa) || sa[4] != 1 || sa[5] != 1 || sa[6] != 0 || sa[7] != 4 {
-		return errors.New("invalid selected IKE proposal")
-	}
-	seen := map[byte]bool{}
-	offset := 8
-	for offset < len(sa) {
-		if offset+8 > len(sa) {
-			return errors.New("short IKE transform")
-		}
-		n := int(binary.BigEndian.Uint16(sa[offset+2:]))
-		if n < 8 || offset+n > len(sa) {
-			return errors.New("invalid IKE transform length")
-		}
-		typ := sa[offset+4]
-		id := binary.BigEndian.Uint16(sa[offset+6:])
-		expected := map[byte]uint16{1: 12, 2: 5, 3: 12, 4: group}
-		if seen[typ] || expected[typ] == 0 || id != expected[typ] {
-			return errors.New("unoffered IKE transform")
-		}
-		seen[typ] = true
-		if typ == 1 {
-			if n != 12 || !bytes.Equal(sa[offset+8:offset+n], []byte{0x80, 0x0e, 0, 128}) {
-				return errors.New("unoffered IKE key length")
-			}
-		} else if n != 8 {
-			return errors.New("unexpected IKE transform attributes")
-		}
-		last := offset+n == len(sa)
-		if last && sa[offset] != 0 || !last && sa[offset] != 3 {
-			return errors.New("invalid IKE transform chain")
-		}
-		offset += n
-	}
-	if len(seen) != 4 {
-		return errors.New("missing IKE transform")
-	}
-	return nil
 }

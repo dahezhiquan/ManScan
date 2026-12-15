@@ -12,9 +12,32 @@ import (
 )
 
 func (s *scanner) scanSSH() {
-	s.limit("SSH offers are unverified peer declarations, including unknown names. Individual host-key probes cover only algorithms supported by the SSH client; no user authentication is attempted.")
-	e := s.sshAttempt("")
+	s.limit("SSH offers are unverified peer declarations, including unknown names. Individual KEX and host-key probes cover only algorithms supported by the SSH client; no user authentication is attempted.")
+	e := s.sshAttempt("", "")
 	s.add(e)
+	workingKex := e.KeyExchange
+	// Force each offered, locally implemented KEX; declarations alone do not
+	// establish that the algorithm can complete an exchange.
+	for _, kex := range e.OfferedKex {
+		if e.Status == "negotiated" && kex == e.KeyExchange {
+			continue
+		}
+		if s.ctx.Err() != nil || s.report.Attempts >= s.opts.MaxAttempts {
+			s.report.Truncated = true
+			return
+		}
+		config := ssh.MakeSSHConfig()
+		config.KeyExchanges = nil
+		if err := config.SetKexAlgorithms(kex); err != nil || len(config.KeyExchanges) != 1 {
+			s.add(Evidence{Protocol: "ssh", Profile: "kex/" + kex, Status: "client_unsupported", Error: "key exchange is not implemented by the local SSH library"})
+			continue
+		}
+		observation := s.sshAttempt("", kex)
+		s.add(observation)
+		if observation.Status == "negotiated" && workingKex == "" {
+			workingKex = observation.KeyExchange
+		}
+	}
 	// Probe every offered host-key type separately to collect alternative keys.
 	for _, name := range e.OfferedHostKeys {
 		if name == e.HostKeyAlgorithm && e.HostKey != nil {
@@ -29,11 +52,11 @@ func (s *scanner) scanSSH() {
 			s.add(Evidence{Protocol: "ssh", Profile: name, Status: "client_unsupported", Error: "host-key algorithm is not implemented by the local SSH library"})
 			continue
 		}
-		s.add(s.sshAttempt(name))
+		s.add(s.sshAttempt(name, workingKex))
 	}
 }
 
-func (s *scanner) sshAttempt(hostKeyAlgorithm string) Evidence {
+func (s *scanner) sshAttempt(hostKeyAlgorithm, kex string) Evidence {
 	e := Evidence{Protocol: "ssh", Profile: hostKeyAlgorithm}
 	conn, _, closeConn, err := s.connect("tcp")
 	if err != nil {
@@ -45,6 +68,13 @@ func (s *scanner) sshAttempt(hostKeyAlgorithm string) Evidence {
 	config := ssh.MakeSSHConfig()
 	config.DontAuthenticate = true
 	config.ConnLog = log
+	if kex != "" {
+		config.KeyExchanges = []string{kex}
+		e.Profile = "kex/" + kex
+		if hostKeyAlgorithm != "" {
+			e.Profile += "/host-key/" + hostKeyAlgorithm
+		}
+	}
 	if hostKeyAlgorithm != "" {
 		config.HostKeyAlgorithms = []string{hostKeyAlgorithm}
 	}
@@ -81,6 +111,8 @@ func (s *scanner) sshAttempt(hostKeyAlgorithm string) Evidence {
 	}
 	if err == nil {
 		e.Status = "negotiated"
+		// This client implements SSH-2, including peers advertising compatibility 1.99.
+		e.Version = "SSH 2.0"
 	} else {
 		failure(&e, err)
 	}
