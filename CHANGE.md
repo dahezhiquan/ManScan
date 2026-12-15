@@ -1,3 +1,9 @@
+## 2026-12-15 证书盘点仅输出去重证书数组
+
+- 按用户明确要求，直接修改外部 `manscan-templates/network/enumeration/` 下四个 `asymmetric-crypto-inventory*.yaml` 模板：输出一个只含证书指纹和公钥信息的去重 JSON 数组，去掉 SAN、扫描元数据、协商详情、错误和临时编号；无证书时不命中。
+- `pkg/protocols/javascript/crypto_inventory_test.go`：从独立模板仓库验证实际模板，可通过 `MANSCAN_TEMPLATES_DIR` 指定目录；默认同级仓库不存在时跳过集成测试。覆盖四模板加载、证书去重、共用公钥的不同证书保留、空数组不命中，以及回环 TLS 响应、完整数组提取和内部请求计数。
+- 删除本轮先前生成的 `docs/templates/network/enumeration/` 四个替换副本及 `docs/CRYPTO_INVENTORY.md`，撤回 README 的临时导航改动，不保留重复模板。无需重新编译扫描器，重新扫描使用新模板。
+
 ## 2026-12-15 精简密码盘点结果并限制为当前目标
 
 - `pkg/cryptoinventory/`：
