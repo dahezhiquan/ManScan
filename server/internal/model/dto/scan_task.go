@@ -21,6 +21,7 @@ type CreateScanTaskRequest struct {
 	NotifyOnStart                 bool     `json:"notify_on_start"`
 	PreflightFingerprint          *bool    `json:"preflight_fingerprint"`
 	ScreenshotCapture             bool     `json:"screenshot_capture"`
+	FilterPandora                 bool     `json:"filter_pandora"`
 	DAST                          bool     `json:"dast"`
 	EnableCodeTemplates           bool     `json:"enable_code_templates"`
 	EnableFileTemplates           bool     `json:"enable_file_templates"`

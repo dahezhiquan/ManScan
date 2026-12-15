@@ -53,21 +53,27 @@ const (
 
 var assetDomainTitlePattern = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
 
-func (s *scanTaskService) syncAliveAssetDomainsBeforeScan(ctx context.Context, request dto.CreateScanTaskRequest, targets []string, state *scanruntime.State, fingerprintCachePath, preflightCachePath string, serviceAssetQueue *assetDomainServiceAssetQueue, runtime *scanTaskRuntime) error {
+func (s *scanTaskService) syncAliveAssetDomainsBeforeScan(ctx context.Context, request dto.CreateScanTaskRequest, targets []string, state *scanruntime.State, fingerprintCachePath, preflightCachePath string, serviceAssetQueue *assetDomainServiceAssetQueue, runtime *scanTaskRuntime) ([]string, error) {
 	if serviceAssetQueue != nil {
 		serviceAssetQueue.SetFingerprintStaleSyncEnabled(request.AutomaticScan || preflightFingerprintEnabled(request))
 	}
+	if request.FilterPandora && s.assetDomainRepository == nil {
+		return nil, errors.New("Pandora 地址过滤所需的 HTTP 探测服务不可用")
+	}
 	if s.assetDomainRepository == nil || len(targets) == 0 {
-		return nil
+		return targets, nil
 	}
 	if request.OfflineHTTP {
-		return nil
+		return targets, nil
 	}
 
 	networkItems, err := s.assetDomainRepository.ListNetworkItems(ctx)
 	if err != nil {
 		if errors.Is(err, context.Canceled) {
-			return err
+			return targets, err
+		}
+		if request.FilterPandora {
+			return nil, fmt.Errorf("加载 Pandora 地址过滤所需的探测配置失败: %w", err)
 		}
 		if s.logger != nil {
 			s.logger.Error("load asset domain network config failed", "error", err)
@@ -75,14 +81,14 @@ func (s *scanTaskService) syncAliveAssetDomainsBeforeScan(ctx context.Context, r
 		if state != nil {
 			state.Append("warn", "asset_domain_probe_config_failed", "扫描前域名资产存活探测失败，已跳过资产同步")
 		}
-		return nil
+		return targets, nil
 	}
 	networkRegions := buildAssetDomainNetworkRegions(networkItems)
 	if serviceAssetQueue != nil {
 		serviceAssetQueue.SetNetworkRegions(networkRegions)
 	}
 	if request.DisableHTTPProbe {
-		return nil
+		return targets, nil
 	}
 
 	if state != nil {
@@ -109,7 +115,10 @@ func (s *scanTaskService) syncAliveAssetDomainsBeforeScan(ctx context.Context, r
 		pendingResult, err := probeAssetDomainLiveness(ctx, request, pendingTargets, networkRegions, state, assetDomainPreflightVulnerabilityQueue(runtime))
 		if err != nil {
 			if errors.Is(err, context.Canceled) {
-				return err
+				return targets, err
+			}
+			if request.FilterPandora {
+				return nil, fmt.Errorf("Pandora 地址过滤探测失败: %w", err)
 			}
 			if s.logger != nil {
 				s.logger.Error("probe asset domains before scan failed", "error", err)
@@ -117,7 +126,7 @@ func (s *scanTaskService) syncAliveAssetDomainsBeforeScan(ctx context.Context, r
 			if state != nil {
 				state.Append("warn", "asset_domain_probe_failed", "扫描前域名资产存活探测失败，已跳过资产同步")
 			}
-			return nil
+			return targets, nil
 		}
 		preflightCache.upsertProbeResults(pendingResult.TargetResults)
 		if err := writeAssetDomainPreflightCache(preflightCachePath, preflightCache); err != nil && s.logger != nil {
@@ -126,6 +135,9 @@ func (s *scanTaskService) syncAliveAssetDomainsBeforeScan(ctx context.Context, r
 		probeResult.merge(pendingResult)
 	}
 	probeResult.normalize()
+	if request.FilterPandora {
+		targets = filterPandoraProbeTargets(targets, probeResult.TargetResults, state)
+	}
 	aliveCount, notAliveCount := assetDomainProbeHostCounts(probeResult)
 	if state != nil {
 		state.SetAssetHostCounts(aliveCount, notAliveCount)
@@ -141,15 +153,15 @@ func (s *scanTaskService) syncAliveAssetDomainsBeforeScan(ctx context.Context, r
 		)))
 	}
 	if len(probeResult.CheckedDomains) == 0 && len(probeResult.UnresponsiveFingerprintTargets) == 0 {
-		return nil
+		return targets, nil
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return targets, err
 	}
 
 	if err := s.assetDomainRepository.SyncObservations(ctx, probeResult.Observations, probeResult.CheckedDomains, time.Now()); err != nil {
 		if errors.Is(err, context.Canceled) {
-			return err
+			return targets, err
 		}
 		if s.logger != nil {
 			s.logger.Error("sync probed asset domain liveness failed", "alive_domain_count", len(probeResult.Observations), "checked_domain_count", len(probeResult.CheckedDomains), "error", err)
@@ -157,7 +169,7 @@ func (s *scanTaskService) syncAliveAssetDomainsBeforeScan(ctx context.Context, r
 		if state != nil {
 			state.Append("warn", "asset_domain_probe_sync_failed", "扫描前域名资产存活探测完成，但同步资产表失败")
 		}
-		return nil
+		return targets, nil
 	}
 	if serviceAssetQueue != nil {
 		serviceAssetQueue.RecordDomainObservations(probeResult.Observations)
@@ -165,14 +177,14 @@ func (s *scanTaskService) syncAliveAssetDomainsBeforeScan(ctx context.Context, r
 		serviceAssetQueue.record(probeResult.ServiceAssets)
 	}
 	if err := s.syncAliveAssetHostPortsFromDomainObservations(ctx, probeResult.Observations, networkRegions, state); err != nil {
-		return err
+		return targets, err
 	}
 	if err := s.syncInactiveAssetHostHTTPPorts(ctx, probeResult.CheckedDomains, probeResult.Observations, networkRegions, state); err != nil {
-		return err
+		return targets, err
 	}
 	if err := s.syncAssetServiceAssets(ctx, probeResult.ServiceAssets, nil, networkRegions, probeResult.Observations, time.Now()); err != nil {
 		if errors.Is(err, context.Canceled) {
-			return err
+			return targets, err
 		}
 		if s.logger != nil {
 			s.logger.Error("sync probed asset service assets failed", "service_asset_count", len(probeResult.ServiceAssets), "checked_domain_count", len(probeResult.CheckedDomains), "error", err)
@@ -180,7 +192,7 @@ func (s *scanTaskService) syncAliveAssetDomainsBeforeScan(ctx context.Context, r
 		if state != nil {
 			state.Append("warn", "asset_service_asset_sync_failed", "扫描前组件识别完成，但同步组件表失败")
 		}
-		return nil
+		return targets, nil
 	}
 	if err := writeAssetDomainFingerprintCache(fingerprintCachePath, probeResult.Fingerprints); err != nil {
 		if s.logger != nil {
@@ -194,21 +206,21 @@ func (s *scanTaskService) syncAliveAssetDomainsBeforeScan(ctx context.Context, r
 		pendingFingerprintTargets, pendingUnresponsiveFingerprintTargets := preflightCache.pendingFingerprintTargets(request, pendingTargets)
 		activeServiceAssets, aliveErr := s.runAssetDomainFingerprintTemplates(ctx, request, pendingFingerprintTargets, filepath.Dir(fingerprintCachePath), state, runtime, false)
 		if runtime != nil && runtime.IsPauseRequested() {
-			return errScanTaskPausedBeforeProcess
+			return targets, errScanTaskPausedBeforeProcess
 		}
 		if aliveErr == nil && serviceAssetQueue != nil {
 			serviceAssetQueue.record(activeServiceAssets)
 		}
 		unresponsiveServiceAssets, unresponsiveErr := s.runAssetDomainFingerprintTemplates(ctx, request, pendingUnresponsiveFingerprintTargets, filepath.Dir(fingerprintCachePath), state, runtime, true)
 		if runtime != nil && runtime.IsPauseRequested() {
-			return errScanTaskPausedBeforeProcess
+			return targets, errScanTaskPausedBeforeProcess
 		}
 		if unresponsiveErr == nil && serviceAssetQueue != nil {
 			serviceAssetQueue.record(unresponsiveServiceAssets)
 		}
 		if err := firstNonNilError(aliveErr, unresponsiveErr); err != nil {
 			if errors.Is(err, context.Canceled) {
-				return err
+				return targets, err
 			}
 			if s.logger != nil {
 				s.logger.Error("run asset domain fingerprint templates failed", "target_count", len(probeResult.FingerprintTargets)+len(probeResult.UnresponsiveFingerprintTargets), "error", err)
@@ -231,11 +243,11 @@ func (s *scanTaskService) syncAliveAssetDomainsBeforeScan(ctx context.Context, r
 	if request.ScreenshotCapture {
 		succeeded, failed, screenshotErr := s.runAssetDomainScreenshotCapture(ctx, request, probeResult.FingerprintTargets, state, runtime)
 		if runtime != nil && runtime.IsPauseRequested() {
-			return errScanTaskPausedBeforeProcess
+			return targets, errScanTaskPausedBeforeProcess
 		}
 		if screenshotErr != nil {
 			if errors.Is(screenshotErr, context.Canceled) {
-				return screenshotErr
+				return targets, screenshotErr
 			}
 			if s.logger != nil {
 				s.logger.Error("capture asset domain screenshots failed", "target_count", len(probeResult.FingerprintTargets), "succeeded", succeeded, "failed", failed, "error", screenshotErr)
@@ -247,7 +259,7 @@ func (s *scanTaskService) syncAliveAssetDomainsBeforeScan(ctx context.Context, r
 			state.Append("info", "asset_domain_screenshot_finished", fmt.Sprintf("扫描前页面截图采集完成，成功 %d 个，失败 %d 个", succeeded, failed))
 		}
 	}
-	return nil
+	return targets, nil
 }
 
 func uniqueAssetDomainScreenshotTargets(values []assetDomainFingerprintTarget) []assetDomainFingerprintTarget {
@@ -834,14 +846,14 @@ func probeAssetDomainLiveness(ctx context.Context, request dto.CreateScanTaskReq
 			defer wg.Done()
 			defer func() { <-sem }()
 
-			result, err := probeAssetDomainTarget(ctx, httpClient, projectCache, wappalyzerClient, target, networkRegions, state, globalMatchers, vulnerabilityQueue)
+			result, err := probeAssetDomainTarget(ctx, httpClient, projectCache, wappalyzerClient, target, networkRegions, state, globalMatchers, vulnerabilityQueue, request.FilterPandora)
 			if err != nil {
 				if errors.Is(err, context.Canceled) {
 					setFirstErr(err)
 				}
 				return
 			}
-			if len(result.CheckedDomains) > 0 {
+			if len(result.CheckedDomains) > 0 || result.PandoraFiltered {
 				results <- result
 			}
 		}(target)
@@ -949,6 +961,8 @@ func assetDomainProbeRateLimitDuration(durationMS int64) time.Duration {
 }
 
 type assetDomainProbeTargetResult struct {
+	PandoraFilterEnabled           bool
+	PandoraFiltered                bool
 	Target                         string
 	Observations                   []repository.AssetDomainObservation
 	CheckedDomains                 []string
@@ -1065,9 +1079,9 @@ func (t assetDomainProbeStatusTransport) RoundTrip(req *http.Request) (*http.Res
 	return resp, err
 }
 
-func probeAssetDomainTarget(ctx context.Context, httpClient *retryablehttp.Client, projectCache *assetDomainProjectCache, wappalyzerClient *wappalyzer.Wappalyze, target string, networkRegions []assetDomainNetworkRegion, state *scanruntime.State, globalMatchers *assetDomainPreflightGlobalMatchers, vulnerabilityQueue *vulnerabilityQueue) (assetDomainProbeTargetResult, error) {
+func probeAssetDomainTarget(ctx context.Context, httpClient *retryablehttp.Client, projectCache *assetDomainProjectCache, wappalyzerClient *wappalyzer.Wappalyze, target string, networkRegions []assetDomainNetworkRegion, state *scanruntime.State, globalMatchers *assetDomainPreflightGlobalMatchers, vulnerabilityQueue *vulnerabilityQueue, filterPandora bool) (assetDomainProbeTargetResult, error) {
 	target = strings.TrimSpace(target)
-	result := assetDomainProbeTargetResult{Target: target}
+	result := assetDomainProbeTargetResult{Target: target, PandoraFilterEnabled: filterPandora}
 	if contextargs.IsUDPInput(target) {
 		// UDP is not an HTTP liveness failure. Only protocol templates may observe it.
 		result.UnresponsiveFingerprintTargets = []assetDomainFingerprintTarget{{Input: target, Domain: target}}
@@ -1088,6 +1102,10 @@ func probeAssetDomainTarget(ctx context.Context, httpClient *retryablehttp.Clien
 				return assetDomainProbeTargetResult{}, err
 			}
 			continue
+		}
+		if filterPandora && bytes.Equal(bytes.TrimSpace(resp.Data), []byte("404 page not found")) {
+			// Do not treat a filtered endpoint as inactive or run any response consumers.
+			return assetDomainProbeTargetResult{Target: target, PandoraFilterEnabled: true, PandoraFiltered: true}, nil
 		}
 		runAssetDomainPreflightGlobalMatchers(state, globalMatchers, vulnerabilityQueue, target, probeURL, domain, resp)
 		result.Observations = append(result.Observations, repository.AssetDomainObservation{

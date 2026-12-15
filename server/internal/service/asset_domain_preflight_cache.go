@@ -21,6 +21,8 @@ type assetDomainPreflightCache struct {
 }
 
 type assetDomainPreflightTarget struct {
+	PandoraFilterEnabled           bool                                            `json:"pandora_filter_enabled,omitempty"`
+	PandoraFiltered                bool                                            `json:"pandora_filtered,omitempty"`
 	Target                         string                                          `json:"target"`
 	ProbeDone                      bool                                            `json:"probe_done"`
 	WappalyzerDone                 bool                                            `json:"wappalyzer_done"`
@@ -110,9 +112,15 @@ func (c *assetDomainPreflightCache) upsertProbeResults(results []assetDomainProb
 		}
 		key := assetDomainPreflightTargetKey(target)
 		entry := entries[key]
+		if entry.PandoraFilterEnabled != result.PandoraFilterEnabled || result.PandoraFiltered {
+			entry.ActiveFingerprintDone = false
+			entry.ActiveFingerprintServiceAssets = nil
+		}
+		entry.PandoraFilterEnabled = result.PandoraFilterEnabled
+		entry.PandoraFiltered = result.PandoraFiltered
 		entry.Target = target
 		entry.ProbeDone = true
-		entry.WappalyzerDone = true
+		entry.WappalyzerDone = !result.PandoraFiltered
 		entry.CheckedDomains = uniqueNonEmptyStrings(result.CheckedDomains)
 		entry.Observations = uniqueAssetDomainObservations(result.Observations)
 		entry.WappalyzerServiceAssets = uniqueAssetDomainServiceAssetObservations(result.ServiceAssets)
@@ -158,7 +166,7 @@ func (c *assetDomainPreflightCache) pendingFingerprintTargets(request dto.Create
 	unresponsiveTargets := make([]assetDomainFingerprintTarget, 0, len(targets))
 	for _, target := range targets {
 		entry, ok := entries[assetDomainPreflightTargetKey(target)]
-		if !ok || entry.ActiveFingerprintDone {
+		if !ok || entry.PandoraFiltered || entry.ActiveFingerprintDone {
 			continue
 		}
 		activeTargets = append(activeTargets, entry.FingerprintTargets...)
@@ -221,7 +229,13 @@ func (t *assetDomainPreflightTarget) normalize() {
 }
 
 func (t assetDomainPreflightTarget) completeFor(request dto.CreateScanTaskRequest) bool {
-	if !t.ProbeDone || !t.WappalyzerDone {
+	if !t.ProbeDone || t.PandoraFilterEnabled != request.FilterPandora {
+		return false
+	}
+	if t.PandoraFiltered {
+		return true
+	}
+	if !t.WappalyzerDone {
 		return false
 	}
 	if request.AutomaticScan || !preflightFingerprintEnabled(request) {
@@ -231,6 +245,11 @@ func (t assetDomainPreflightTarget) completeFor(request dto.CreateScanTaskReques
 }
 
 func (t assetDomainPreflightTarget) result() assetDomainLivenessProbeResult {
+	if t.PandoraFiltered {
+		return assetDomainLivenessProbeResult{TargetResults: []assetDomainProbeTargetResult{{
+			Target: t.Target, PandoraFilterEnabled: t.PandoraFilterEnabled, PandoraFiltered: true,
+		}}}
+	}
 	result := assetDomainLivenessProbeResult{
 		Observations:                   uniqueAssetDomainObservations(t.Observations),
 		CheckedDomains:                 uniqueNonEmptyStrings(t.CheckedDomains),
@@ -241,6 +260,7 @@ func (t assetDomainPreflightTarget) result() assetDomainLivenessProbeResult {
 	}
 	result.TargetResults = []assetDomainProbeTargetResult{{
 		Target:                         t.Target,
+		PandoraFilterEnabled:           t.PandoraFilterEnabled,
 		Observations:                   result.Observations,
 		CheckedDomains:                 result.CheckedDomains,
 		ServiceAssets:                  result.ServiceAssets,

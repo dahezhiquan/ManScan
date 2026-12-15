@@ -125,7 +125,7 @@ func TestDisabledPreflightFingerprintKeepsPassiveProbeAndCache(t *testing.T) {
 	disabled := false
 	request := dto.CreateScanTaskRequest{PreflightFingerprint: &disabled, ProbeConcurrency: 1, Timeout: 3}
 
-	if err := service.syncAliveAssetDomainsBeforeScan(context.Background(), request, []string{server.URL}, state, fingerprintCachePath, preflightCachePath, queue, nil); err != nil {
+	if _, err := service.syncAliveAssetDomainsBeforeScan(context.Background(), request, []string{server.URL}, state, fingerprintCachePath, preflightCachePath, queue, nil); err != nil {
 		t.Fatal(err)
 	}
 	if requests.Load() == 0 || len(repo.syncObservationValues) != 1 || len(repo.syncObservationValues[0]) != 1 {
@@ -175,7 +175,7 @@ func TestDisabledPreflightFingerprintKeepsPassiveProbeAndCache(t *testing.T) {
 		t.Fatalf("component final resyncs = %+v, want none", repo.syncServiceAssetObservations)
 	}
 	beforeReuse := requests.Load()
-	if err := service.syncAliveAssetDomainsBeforeScan(context.Background(), request, []string{server.URL}, state, fingerprintCachePath, preflightCachePath, nil, nil); err != nil {
+	if _, err := service.syncAliveAssetDomainsBeforeScan(context.Background(), request, []string{server.URL}, state, fingerprintCachePath, preflightCachePath, nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if requests.Load() != beforeReuse {
@@ -205,7 +205,7 @@ func TestUnresponsiveHTTPPortBecomesInactiveAfterPreflightProbe(t *testing.T) {
 		assetHostPortRepository: hostPortRepo,
 		rootDir:                 t.TempDir(),
 	}
-	if err := service.syncAliveAssetDomainsBeforeScan(context.Background(), dto.CreateScanTaskRequest{
+	if _, err := service.syncAliveAssetDomainsBeforeScan(context.Background(), dto.CreateScanTaskRequest{
 		PreflightFingerprint: &disabled,
 		ProbeConcurrency:     1,
 		Timeout:              1,

@@ -284,6 +284,7 @@ func (s *scanTaskService) createFromNormalizedPlan(ctx context.Context, plan *no
 		ProjectPath:                   nullableString(request.ProjectPath),
 		ScanStrategy:                  nullableString(firstNonEmpty(request.ScanStrategy, "auto")),
 		DisableHTTPProbe:              request.DisableHTTPProbe,
+		FilterPandora:                 request.FilterPandora,
 		Headless:                      request.Headless,
 		PageTimeout:                   defaultInt(request.PageTimeout, 20),
 		ShowBrowser:                   request.ShowBrowser,
@@ -884,11 +885,17 @@ func (s *scanTaskService) executeTaskPlan(plan *normalizedTaskRequest, runtime *
 		return nil
 	}
 	excludeFingerprintTemplates := s.shouldExcludeAssetDomainFingerprintTemplates(plan.Raw, preflightTargets)
-	if err := s.syncAliveAssetDomainsBeforeScan(cmdCtx, plan.Raw, preflightTargets, state, fingerprintCachePath, preflightCachePath, runtime.assetDomainServiceAssetQueue, runtime); err != nil {
+	preflightTargets, err = s.syncAliveAssetDomainsBeforeScan(cmdCtx, plan.Raw, preflightTargets, state, fingerprintCachePath, preflightCachePath, runtime.assetDomainServiceAssetQueue, runtime)
+	if err != nil {
 		return fmt.Errorf("扫描前资产处理失败: %w", err)
 	}
 	if runtime.IsPauseRequested() {
 		return errScanTaskPausedBeforeProcess
+	}
+	if len(preflightTargets) == 0 {
+		state.SetTemplateCount(0)
+		state.Append("info", "main_scan_skipped", "所有目标已被 Pandora 地址过滤规则跳过，已跳过主扫描")
+		return nil
 	}
 	if isScreenshotOnlyTask(plan.Raw) {
 		state.SetTemplateCount(1)
@@ -1514,6 +1521,9 @@ func normalizeCreateTaskRequest(request dto.CreateScanTaskRequest) (*normalizedT
 		enabled := true
 		request.PreflightFingerprint = &enabled
 	}
+	if request.FilterPandora && (request.OfflineHTTP || request.DisableHTTPProbe) {
+		return nil, fmt.Errorf("filter_pandora 不能与 offline_http 或 disable_http_probe 同时开启")
+	}
 	request.IncludeIDs, request.ScreenshotCapture = migrateScreenshotTemplateSelection(request.IncludeIDs, request.ScreenshotCapture)
 	if request.ScreenshotCapture && (request.OfflineHTTP || request.DisableHTTPProbe) {
 		return nil, fmt.Errorf("screenshot_capture 不能与 offline_http 或 disable_http_probe 同时开启")
@@ -1693,6 +1703,7 @@ func normalizedTaskRequestFromTask(task *entity.ScanTask) (*normalizedTaskReques
 		ProjectPath:                   derefString(task.ProjectPath),
 		ScanStrategy:                  derefString(task.ScanStrategy),
 		DisableHTTPProbe:              task.DisableHTTPProbe,
+		FilterPandora:                 task.FilterPandora,
 		Headless:                      task.Headless,
 		PageTimeout:                   task.PageTimeout,
 		ShowBrowser:                   task.ShowBrowser,

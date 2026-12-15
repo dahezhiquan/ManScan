@@ -1066,6 +1066,7 @@ curl "http://127.0.0.1:8686/api/v1/scans?page=1&page_size=10&keyword=demo&status
 | `notify_on_start`     | `bool`     | 否  | 是否发送扫描任务发起通知，默认 `false`；仅为 `true` 时入队发送通知 |
 | `preflight_fingerprint` | `bool`   | 否  | 是否前置指纹探测，默认 `true`；设置为 `false` 仅跳过扫描前主动指纹模板阶段，保留存活探测、Wappalyzer 被动识别和自动模版映射 |
 | `screenshot_capture` | `bool` | 否 | 是否在扫描前 HTTP 存活探测后独立采集页面截图，默认 `false` |
+| `filter_pandora` | `bool` | 否 | 过滤 Pandora 地址，默认 `false`；HTTP 存活探测的响应正文去除首尾空白后严格等于 `404 page not found` 时跳过该目标，不入库、不执行后续扫描 |
 | `dast`                | `bool`     | 否  | 启用 DAST/fuzzable 模板，对应 `-dast` |
 | `enable_code_templates` | `bool`   | 否  | 启用 Code 协议模板，对应 `-code` |
 | `enable_file_templates` | `bool`   | 否  | 启用 File 协议模板，对应 `-file` |
@@ -1179,6 +1180,14 @@ IPv4 末段范围支持 `192.0.2.161-190`，按升序展开为 `.161` 到 `.190`
 
 `screenshot_capture=true` 时，服务端在存活探测与原有前置主动指纹阶段完成后，仅对 HTTP 存活目标启动独立的浏览器内存截图阶段；通常随后继续原有主扫描。如果同时满足 `automatic_scan=false` 且没有其他模板选择条件，任务会在截图后跳过主扫描，并将 `plugin_count` 按 `screenshot` 计为 1；是否开启 `preflight_fingerprint` 只决定截图前是否执行主动指纹探测，不影响主扫描跳过判断。截图阶段不继承主扫描的自动映射、模板 ID、标签、严重级别和协议筛选。截图失败会记录 warning 并继续原有扫描，取消或暂停任务会取消正在进行的截图并关闭本任务浏览器上下文。该字段不能与 `offline_http=true` 或 `disable_http_probe=true` 同时使用。为兼容历史调用方，`include_ids` 中的 `screenshot` 会迁移为 `screenshot_capture=true` 并从持久化模板 ID 中移除。
 
+`filter_pandora=true` 时，在扫描前 HTTP 存活探测取得响应后、全局被动匹配器和 Wappalyzer 执行之前，按响应正文进行过滤；不额外要求 HTTP 状态码为 404，也不匹配仅包含该短语的 HTML 或其他正文。跟随重定向时判断最终响应正文，重定向策略仍由原参数控制。命中目标不写入或更新域名、主机、端口及组件资产，也不将已有资产标记失活；跳过全局被动匹配、被动/主动指纹、截图、自动模板映射和主扫描。已有资产不会被删除。未命中目标、HTTP 无响应目标及 UDP 目标保持原有处理逻辑；端口发现后生成的 TCP 端点也执行此过滤。
+
+过滤结果写入任务断点缓存，暂停恢复会继续跳过；开关配置不同的旧缓存重新探测。每个被过滤的输入目标产生 `target_pandora_filtered` 日志事件，说明跳过原因；所有目标均被过滤时，任务正常结束，`plugin_count=0`，并产生 `main_scan_skipped` 事件。`target_count` 仍表示原始展开去重后的输入数，过滤目标不计入存活/失活主机数，已经发生的 HTTP 探测请求仍计入请求统计。
+
+该字段不能与 `offline_http=true` 或 `disable_http_probe=true` 同时使用，冲突返回原有参数错误码 `40001`。任务创建、配置获取、重新扫描及暂停恢复均保留该字段；省略、`null` 和历史任务按关闭处理。开启时若所需探测服务或网络配置不可用，任务失败并记录原因，避免静默绕过过滤。已有数据库缺少该字段时，部署前执行一次 [20261214_add_filter_pandora.sql](migrations/20261214_add_filter_pandora.sql)。新建数据库使用更新后的 `docs/SQL/create_manscan_scan_tasks.sql`，已包含该字段，不再执行此迁移脚本。
+
+前端接入说明：独立前端仓库的 `src/pages/ScanTaskCreatePage.vue` 在扫描选项中增加“过滤 Pandora 地址”布尔开关，默认关闭，将 `filter_pandora` 放入表单初始值、对应步骤字段及提交载荷；与离线 HTTP、禁用 HTTP 探测互斥。`src/utils/scanTaskRecreateDraft.js` 的配置字段和布尔字段白名单也需加入该字段，确保“重新创建扫描”回填保留原设置。日志展示可将 `target_pandora_filtered` 标为“Pandora 地址已过滤”。本仓库只实现后端，未修改独立前端仓库。
+
 已有数据库部署需先执行 `docs/SQL/alter_manscan_scan_tasks_preflight_fingerprint.sql`，历史任务默认开启；新建数据库使用更新后的建表脚本。
 
 已有数据库部署需执行 `docs/SQL/alter_manscan_scan_tasks_add_notify_on_start.sql`，历史任务默认关闭发起通知；新建数据库使用更新后的建表脚本。
@@ -1220,7 +1229,7 @@ IPv4 末段范围支持 `192.0.2.161-190`，按升序展开为 `.161` 到 `.190`
 ```
 
 - 错误码说明：
-  - `40001`：目标为空、IPv4 数字范围非法、请求体非法、Interactsh 配置不合法，或截图采集与离线 HTTP/禁用 HTTP 探测冲突
+  - `40001`：目标为空、IPv4 数字范围非法、请求体非法、Interactsh 配置不合法，或截图采集/Pandora 过滤与离线 HTTP/禁用 HTTP 探测冲突
   - `50001`：任务入库失败或运行时目录创建失败
 
 模板能力开关默认均为关闭。`allow_local_file_access`（对应 `-lfa`）只控制本地文件访问权限，不等同于 `enable_file_templates`；需要执行 File 模板时必须显式开启后者。Headless DAST 模板需要同时开启 `headless` 和 `dast`。启用 `project` 后，扫描前存活探测、Wappalyzer 被动指纹、扫描前主动指纹模板和主漏洞扫描都会使用同一 Project 缓存目录；未设置 `project_path` 时默认共享 `data/project`，如需任务隔离可为不同任务传入不同目录。
@@ -1235,6 +1244,7 @@ curl -X POST "http://127.0.0.1:8686/api/v1/scans" \
     "targets": ["https://example.com"],
     "notify_on_start": true,
     "preflight_fingerprint": false,
+    "filter_pandora": true,
     "tags": ["cve"],
     "severities": ["high"],
     "interactsh_server": "https://oast.example.internal",
@@ -1359,6 +1369,7 @@ curl -X POST "http://127.0.0.1:8686/api/v1/scans/1/rescan"
       "notify_on_start": true,
       "preflight_fingerprint": true,
       "screenshot_capture": true,
+      "filter_pandora": true,
       "dast": false,
       "enable_code_templates": false,
       "enable_file_templates": false,

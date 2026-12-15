@@ -189,7 +189,7 @@ func TestPortScanLegacyCacheRescansUDP(t *testing.T) {
 
 func TestPortScanUDPPreflightAndLaterAssetWrite(t *testing.T) {
 	target := "udp://192.0.2.1:53"
-	result, err := probeAssetDomainTarget(context.Background(), nil, nil, nil, target, nil, nil, nil, nil)
+	result, err := probeAssetDomainTarget(context.Background(), nil, nil, nil, target, nil, nil, nil, nil, false)
 	if err != nil || len(result.CheckedDomains) != 0 || len(result.Observations) != 0 || len(result.UnresponsiveFingerprintTargets) != 1 {
 		t.Fatalf("result=%+v err=%v", result, err)
 	}

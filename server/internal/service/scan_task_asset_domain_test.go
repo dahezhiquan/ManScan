@@ -649,7 +649,7 @@ func TestSyncAliveAssetDomainsBeforeScanDoesNotSyncRawIPTargetsToAssetHosts(t *t
 		assetHostRepository:   hostRepo,
 	}
 
-	if err := svc.syncAliveAssetDomainsBeforeScan(context.Background(), dto.CreateScanTaskRequest{
+	if _, err := svc.syncAliveAssetDomainsBeforeScan(context.Background(), dto.CreateScanTaskRequest{
 		DisableHTTPProbe: true,
 	}, []string{
 		"10.0.100.123:8660,mysql",
@@ -681,7 +681,7 @@ func TestSyncAliveAssetDomainsBeforeScanDoesNotSyncUnprobedIPTargetsToAssetHostP
 		assetHostPortRepository: hostPortRepo,
 	}
 
-	if err := svc.syncAliveAssetDomainsBeforeScan(context.Background(), dto.CreateScanTaskRequest{
+	if _, err := svc.syncAliveAssetDomainsBeforeScan(context.Background(), dto.CreateScanTaskRequest{
 		DisableHTTPProbe: true,
 	}, []string{
 		"10.0.100.153:9999,redis",
@@ -1075,7 +1075,7 @@ func TestSyncAliveAssetDomainsBeforeScanUpdatesDomainLiveness(t *testing.T) {
 	queue := newAssetDomainServiceAssetQueue(svc, state)
 	defer queue.CloseAndWait()
 
-	if err := svc.syncAliveAssetDomainsBeforeScan(context.Background(), dto.CreateScanTaskRequest{
+	if _, err := svc.syncAliveAssetDomainsBeforeScan(context.Background(), dto.CreateScanTaskRequest{
 		AutomaticScan:    true,
 		ProbeConcurrency: 1,
 		Timeout:          3,
@@ -1157,7 +1157,7 @@ func TestSyncAliveAssetDomainsBeforeScanReusesPreflightCache(t *testing.T) {
 	queue := newAssetDomainServiceAssetQueue(svc, state)
 	defer queue.CloseAndWait()
 
-	if err := svc.syncAliveAssetDomainsBeforeScan(context.Background(), dto.CreateScanTaskRequest{
+	if _, err := svc.syncAliveAssetDomainsBeforeScan(context.Background(), dto.CreateScanTaskRequest{
 		AutomaticScan: true,
 	}, []string{server.URL}, state, fingerprintCachePath, preflightCachePath, queue, nil); err != nil {
 		t.Fatalf("syncAliveAssetDomainsBeforeScan() error = %v", err)

@@ -78,6 +78,35 @@ func TestScanTaskRepositoryPersistsNotifyOnStart(t *testing.T) {
 	}
 }
 
+func TestScanTaskRepositoryPersistsFilterPandora(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "pandora.db")), &gorm.Config{
+		Logger: logger.Default.LogMode(logger.Silent),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := db.AutoMigrate(&entity.ScanTaskPortScan{}, &entity.ScanTask{}); err != nil {
+		t.Fatal(err)
+	}
+	repo := NewScanTaskRepository(db)
+	for _, enabled := range []bool{false, true} {
+		task := &entity.ScanTask{TaskNo: "pandora-disabled", Name: "pandora", FilterPandora: enabled}
+		if enabled {
+			task.TaskNo = "pandora-enabled"
+		}
+		if err := repo.Create(context.Background(), task); err != nil {
+			t.Fatal(err)
+		}
+		stored, err := repo.FindByID(context.Background(), task.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.FilterPandora != enabled {
+			t.Fatalf("stored filter_pandora=%v, want %v", stored.FilterPandora, enabled)
+		}
+	}
+}
+
 func TestScanTaskRepositoryDeleteRemovesTaskAndResult(t *testing.T) {
 	t.Parallel()
 

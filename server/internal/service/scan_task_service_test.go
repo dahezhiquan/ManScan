@@ -1989,6 +1989,7 @@ func TestRescanCreatesNewTaskFromExistingConfiguration(t *testing.T) {
 		ID:                            31,
 		TaskNo:                        "task-31",
 		PreflightFingerprint:          &preflightFingerprint,
+		FilterPandora:                 true,
 		Name:                          "daily-web-scan",
 		Description:                   ptr("source description"),
 		Status:                        "success",
@@ -2094,7 +2095,7 @@ func TestRescanCreatesNewTaskFromExistingConfiguration(t *testing.T) {
 	if derefString(created.InteractshServer) != "https://oast.example.internal" || derefString(created.InteractshToken) != "task-token" {
 		t.Fatalf("created task did not copy Interactsh configuration: %+v", created)
 	}
-	if !created.ScanAllIPs || !created.NewTemplates || !created.AutomaticScan || !created.Headless {
+	if !created.ScanAllIPs || !created.NewTemplates || !created.AutomaticScan || !created.Headless || !created.FilterPandora {
 		t.Fatalf("created task did not copy boolean options: %+v", created)
 	}
 	if created.RateLimit != 20 || created.TemplateThreads != 8 || created.Timeout != 12 || created.MetricsPort != 9099 {
@@ -2116,6 +2117,7 @@ func TestGetConfigReturnsReusableConfiguration(t *testing.T) {
 		ID:                            41,
 		TaskNo:                        "task-41",
 		PreflightFingerprint:          &preflightFingerprint,
+		FilterPandora:                 true,
 		Name:                          "daily-web-scan",
 		Description:                   ptr("source description"),
 		Status:                        "success",
@@ -2178,6 +2180,9 @@ func TestGetConfigReturnsReusableConfiguration(t *testing.T) {
 	}
 	if response.Config.InteractshToken != "task-token" {
 		t.Fatalf("InteractshToken = %q", response.Config.InteractshToken)
+	}
+	if !response.Config.FilterPandora {
+		t.Fatal("configuration must preserve Pandora filtering")
 	}
 	if response.Config.PreflightFingerprint == nil || *response.Config.PreflightFingerprint {
 		t.Fatal("configuration must preserve disabled preflight fingerprinting")

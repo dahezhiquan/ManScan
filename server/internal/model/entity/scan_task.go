@@ -22,6 +22,7 @@ type ScanTask struct {
 	NotifyOnStart                 bool       `gorm:"column:notify_on_start;not null;default:false"`
 	PreflightFingerprint          *bool      `gorm:"column:preflight_fingerprint;not null;default:true"`
 	ScreenshotCapture             bool       `gorm:"column:screenshot_capture;not null;default:false"`
+	FilterPandora                 bool       `gorm:"column:filter_pandora;not null;default:false"`
 	DAST                          bool       `gorm:"column:dast"`
 	EnableCodeTemplates           bool       `gorm:"column:enable_code_templates"`
 	EnableFileTemplates           bool       `gorm:"column:enable_file_templates"`
