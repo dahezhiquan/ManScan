@@ -12,12 +12,12 @@ import (
 	"time"
 )
 
-// Options bounds enumeration to a single endpoint; SNI names never change its address.
+// Options bounds enumeration to the supplied target and its own SNI only.
 type Options struct {
 	Protocol       string   `json:"protocol"`
 	ServerNames    []string `json:"server_names,omitempty"`
-	DiscoverNames  bool     `json:"discover_names,omitempty"`
-	MaxNames       int      `json:"max_names,omitempty"`
+	DiscoverNames  bool     `json:"discover_names,omitempty"` // Deprecated: accepted but ignored.
+	MaxNames       int      `json:"max_names,omitempty"`      // Deprecated: accepted but ignored.
 	MaxAttempts    int      `json:"max_attempts,omitempty"`
 	TimeoutSeconds int      `json:"timeout_seconds,omitempty"`
 	BudgetSeconds  int      `json:"budget_seconds,omitempty"`
@@ -83,9 +83,6 @@ func Scan(ctx context.Context, host string, port int, opts Options, dial DialFun
 	if !slices.Contains([]string{"auto", "tls", "ssh", "smtp", "imap", "pop3", "ftp", "ldap", "postgres", "quic", "dtls", "ikev2"}, opts.Protocol) {
 		return Report{}, errors.New("unsupported inventory protocol")
 	}
-	if opts.MaxNames == 0 {
-		opts.MaxNames = 8
-	}
 	if opts.MaxAttempts == 0 {
 		opts.MaxAttempts = 256
 	}
@@ -95,12 +92,15 @@ func Scan(ctx context.Context, host string, port int, opts Options, dial DialFun
 	if opts.BudgetSeconds == 0 {
 		opts.BudgetSeconds = 120
 	}
-	if opts.MaxNames < 1 || opts.MaxNames > 32 || opts.MaxAttempts < 1 || opts.MaxAttempts > 1024 || opts.TimeoutSeconds < 1 || opts.TimeoutSeconds > 30 || opts.BudgetSeconds < 1 || opts.BudgetSeconds > 600 || len(opts.ServerNames) > opts.MaxNames || len(opts.ALPN) > 16 {
+	if opts.MaxAttempts < 1 || opts.MaxAttempts > 1024 || opts.TimeoutSeconds < 1 || opts.TimeoutSeconds > 30 || opts.BudgetSeconds < 1 || opts.BudgetSeconds > 600 || len(opts.ServerNames) > 32 || len(opts.ALPN) > 16 {
 		return Report{}, errors.New("inventory limits out of range")
 	}
 	for _, name := range opts.ServerNames {
 		if !validName(name) {
 			return Report{}, errors.New("invalid SNI name")
+		}
+		if !strings.EqualFold(strings.TrimSuffix(name, "."), strings.TrimSuffix(host, ".")) {
+			return Report{}, errors.New("SNI must match the inventory target; other names are not scanned")
 		}
 	}
 	for _, proto := range opts.ALPN {
@@ -116,15 +116,10 @@ func Scan(ctx context.Context, host string, port int, opts Options, dial DialFun
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	s := &scanner{ctx: ctx, dial: dial, opts: opts, report: Report{Endpoint: net.JoinHostPort(host, strconv.Itoa(port)), Evidence: []Evidence{}}}
-	s.limit("Only the supplied endpoint, sampled SNI/client profiles and client-supported algorithms are tested; a failed probe is not proof of absence.")
-	for _, name := range opts.ServerNames {
-		s.addName(name)
-	}
+	s.limit("Only the supplied target and its own SNI are tested, using sampled client profiles and client-supported algorithms; a failed probe is not proof of absence.")
+	s.names = []string{""}
 	if validName(host) && net.ParseIP(host) == nil {
-		s.addName(host)
-	}
-	if len(s.names) == 0 {
-		s.names = []string{""}
+		s.names = []string{strings.ToLower(strings.TrimSuffix(host, "."))}
 	}
 	protocol := opts.Protocol
 	if protocol == "auto" {
@@ -157,7 +152,7 @@ func (s *scanner) finish() Report {
 		s.report.Truncated = true
 	}
 	if s.report.Truncated {
-		s.limit("Enumeration stopped at an attempt, SNI or time limit; coverage is partial.")
+		s.limit("Enumeration stopped at an attempt or time limit; coverage is partial.")
 	}
 	return s.report
 }
@@ -172,28 +167,11 @@ func (s *scanner) add(e Evidence) {
 	if len(e.Certificates) > 0 || e.HostKey != nil || len(e.OfferedHostKeys) > 0 || len(e.OfferedKex) > 0 || e.KeyExchange != "" {
 		s.report.Observed = true
 	}
+	// SANs describe certificate coverage, not additional inventory targets.
+	for i := range e.Certificates {
+		e.Certificates[i].DNSNames = nil
+	}
 	s.report.Evidence = append(s.report.Evidence, e)
-	if s.opts.DiscoverNames {
-		for _, cert := range e.Certificates {
-			if cert.Position == 0 {
-				for _, name := range cert.DNSNames {
-					s.addName(name)
-				}
-			}
-		}
-	}
-}
-
-func (s *scanner) addName(name string) {
-	name = strings.ToLower(strings.TrimSuffix(name, "."))
-	if !validName(name) || slices.Contains(s.names, name) {
-		return
-	}
-	if len(s.names) >= s.opts.MaxNames {
-		s.report.Truncated = true
-		return
-	}
-	s.names = append(s.names, name)
 }
 
 func validName(name string) bool {

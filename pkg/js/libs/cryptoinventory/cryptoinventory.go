@@ -13,7 +13,7 @@ import (
 	"ManScan/pkg/protocols/common/protocolstate"
 )
 
-// Probe returns JSON evidence for a single endpoint, including partial failures.
+// Probe returns deduplicated JSON inventory for the current target only.
 func Probe(ctx context.Context, host string, port int, optionsJSON string) (string, error) {
 	// Goja injects its context values into a fresh context; the actual session
 	// context carries cancellation, deadlines and the per-attempt accounting hook.
@@ -44,7 +44,7 @@ func Probe(ctx context.Context, host string, port int, optionsJSON string) (stri
 	if err != nil {
 		return "", err
 	}
-	b, err := json.Marshal(report)
+	b, err := json.Marshal(report.Summary())
 	if err != nil {
 		return "", err
 	}

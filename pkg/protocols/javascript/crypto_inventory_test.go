@@ -38,9 +38,9 @@ func TestCryptoInventoryTemplates(t *testing.T) {
 	opts.Verified = true
 	counter := &inventoryProgress{Progress: opts.Progress}
 	opts.Progress = counter
-	folder := filepath.Join("..", "..", "..", "docs", "templates", "network", "enumeration")
+	folder := "testcases"
 	for _, suffix := range []string{"", "-quic", "-dtls", "-ikev2"} {
-		path := filepath.Join(folder, "asymmetric-crypto-inventory"+suffix+".yaml")
+		path := filepath.Join(folder, "legacy-asymmetric-crypto-inventory"+suffix+".yaml")
 		tmpl, err := templates.Parse(path, nil, opts)
 		require.NoError(t, err)
 		require.NotNil(t, tmpl)
@@ -53,13 +53,20 @@ func TestCryptoInventoryTemplates(t *testing.T) {
 		server.StartTLS()
 		defer server.Close()
 		target := contextargs.NewWithInput(t.Context(), strings.TrimPrefix(server.URL, "https://"))
-		var report cryptoinventory.Report
+		var report cryptoinventory.SummaryReport
 		require.NoError(t, tmpl.RequestsJavascript[0].ExecuteWithResults(target, nil, nil, func(event *output.InternalWrappedEvent) {
-			require.NoError(t, json.Unmarshal([]byte(fmt.Sprint(event.InternalEvent["response"])), &report))
+			response := fmt.Sprint(event.InternalEvent["response"])
+			require.NoError(t, json.Unmarshal([]byte(response), &report))
+			require.NotContains(t, response, "dns_names")
 			require.NotNil(t, event.OperatorsResult)
 			require.True(t, event.OperatorsResult.Matched)
+			require.Len(t, event.OperatorsResult.OutputExtracts, 2, "one metadata row and one protocol summary")
 		}))
 		require.True(t, report.Observed)
+		require.Len(t, report.Evidence, 1)
+		require.Len(t, report.Evidence[0].Certificates, 1)
+		require.Len(t, report.Evidence[0].CertificateChains, 1)
+		require.NotEmpty(t, report.Evidence[0].Exchanges)
 		require.Greater(t, report.Attempts, 1)
 		require.Equal(t, report.Attempts, counter.attempts)
 	}

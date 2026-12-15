@@ -16,7 +16,7 @@
 - 想参与开发或补测试：看后文“开发规范”章节
 - 想看接口列表：看 [📖 相关文档](#-相关文档)
 - 想排查本地问题：看 [❓ 常见问题](#-常见问题)
-- 想盘点 TLS、STARTTLS、SSH、QUIC、DTLS、IKEv2 密码资产：看 [非对称密码资产盘点](docs/CRYPTO_INVENTORY.md)
+- 想了解当前目标的非对称密码盘点与精简结果：看 [非对称密码资产盘点](pkg/cryptoinventory/README.md)
 
 ## 📦 项目简介
 

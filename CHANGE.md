@@ -1,3 +1,17 @@
+## 2026-12-15 精简密码盘点结果并限制为当前目标
+
+- `pkg/cryptoinventory/`：
+  - `inventory.go`：只使用输入域名自身作为 SNI，IP 输入不发送 SNI；移除证书 SAN 扩展和输出中的 DNS 名称，拒绝其他名称的 SNI 覆盖。兼容接收旧 `discover_names`、`max_names` 参数但不再生效；版本、套件、客户端能力枚举继续执行。
+  - 新增 `summary.go`：按协议汇总证据，证书与 SSH 主机密钥按指纹去重，证书链和协商记录使用局部编号引用。相同版本、状态、交换组、证书链和主机密钥的记录合并套件与客户端配置；重复失败合并计数，保留声明算法、未知名称、证据强度、尝试次数与截断信息。IKEv2 保留逐交换组结果以兼容原模板。
+  - `inventory_test.go`、`udp_test.go`：验证旧参数即使开启扩展，也仅探测当前域名或 IP；验证版本、套件及不同公钥证书仍被采集，域名 SNI 与 IP 空 SNI 符合输入，其他 SNI 在拨号前拒绝。
+  - 新增 `summary_test.go`：验证重复证书压缩、不同证书链共用 CA、不同证据强度不误合并、主机密钥去重、错误合并、未知算法保留、IKE 兼容以及空结果格式。
+  - 新增 `README.md`：说明当前目标边界、汇总字段、局部证书/密钥编号和旧参数兼容行为。
+- `pkg/js/libs/cryptoinventory/cryptoinventory.go`：`Probe` 序列化汇总结果，原始逐次证据仍保留在 Go `Report` 中；`pkg/js/generated/ts/cryptoinventory.ts` 同步接口说明。
+- `pkg/protocols/javascript/crypto_inventory_test.go`：改为使用随测试保存的模板，避免依赖已不存在的 `docs/templates/`。验证旧模板直接消费新汇总、保持命中与请求计数，并仅输出一条元数据和一条 TLS 协议结果。
+- `pkg/protocols/javascript/testcases/`：新增 `legacy-asymmetric-crypto-inventory.yaml`、`legacy-asymmetric-crypto-inventory-quic.yaml`、`legacy-asymmetric-crypto-inventory-dtls.yaml`、`legacy-asymmetric-crypto-inventory-ikev2.yaml`，作为现有模板过滤器和旧扩展参数的兼容测试样本。
+- 根目录 `README.md`：将盘点导航更新为随代码维护的说明文件。未修改外部模板仓库或前端项目；重新构建扫描器后现有模板即可获得精简结果并停止 SAN 扩展。
+- 验证：仅运行 `pkg/cryptoinventory`、`pkg/js/libs/cryptoinventory` 和 JavaScript 的 `TestCryptoInventoryTemplates` 定向测试，使用虚构样本与回环服务。模拟 28 次握手、3 次失败的 JSON 从 34,741 字节减至 1,612 字节；不缩减当前目标的算法枚举范围。
+
 ## 2026-12-15 扩展网络非对称密码资产盘点
 
 - 新增目录 `pkg/cryptoinventory/`，提供无需账号认证的有界密码资产探测：

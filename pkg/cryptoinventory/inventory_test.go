@@ -83,13 +83,15 @@ func testScan(t *testing.T, address string, opts Options) Report {
 	return report
 }
 
-func TestTLSInventoryVersionsSuitesNamesAndChains(t *testing.T) {
+func TestTLSInventoryCurrentTargetVersionsSuitesAndChains(t *testing.T) {
 	certs := testCertificates(t)
+	var namesMu sync.Mutex
+	var receivedNames []string
 	config := &tls.Config{MinVersion: tls.VersionTLS10, MaxVersion: tls.VersionTLS13, Certificates: certs, CipherSuites: []uint16{tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256, tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384, tls.TLS_RSA_WITH_AES_128_CBC_SHA}}
 	config.GetCertificate = func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
-		if hello.ServerName == "alternate.example.test" {
-			return &certs[1], nil
-		}
+		namesMu.Lock()
+		receivedNames = append(receivedNames, hello.ServerName)
+		namesMu.Unlock()
 		for i := range certs {
 			if hello.SupportsCertificate(&certs[i]) == nil {
 				return &certs[i], nil
@@ -98,7 +100,15 @@ func TestTLSInventoryVersionsSuitesNamesAndChains(t *testing.T) {
 		return nil, errors.New("no test certificate matches")
 	}
 	listener := testTCPServer(t, func(conn net.Conn) { _ = tls.Server(conn, config).Handshake() })
-	report := testScan(t, listener.Addr().String(), Options{Protocol: "tls", ServerNames: []string{"service.example.test"}, DiscoverNames: true, BudgetSeconds: 15})
+	_, portString, err := net.SplitHostPort(listener.Addr().String())
+	require.NoError(t, err)
+	port, err := strconv.Atoi(portString)
+	require.NoError(t, err)
+	report, err := Scan(t.Context(), "service.example.test", port, Options{Protocol: "tls", ServerNames: []string{"SERVICE.example.test."}, DiscoverNames: true, MaxNames: 1, BudgetSeconds: 15}, func(ctx context.Context, network, address string) (net.Conn, error) {
+		require.Equal(t, net.JoinHostPort("service.example.test", portString), address)
+		return (&net.Dialer{}).DialContext(ctx, network, listener.Addr().String())
+	})
+	require.NoError(t, err)
 	require.True(t, report.Observed)
 	require.False(t, report.Truncated)
 	versions := map[string]bool{}
@@ -120,16 +130,62 @@ func TestTLSInventoryVersionsSuitesNamesAndChains(t *testing.T) {
 			require.NotEmpty(t, cert.PublicKey.SPKISHA256)
 			require.Greater(t, cert.PublicKey.Bits, 0)
 			require.Empty(t, cert.Error)
+			require.Empty(t, cert.DNSNames)
 		}
 		algorithms[e.Certificates[0].PublicKey.Algorithm] = true
 		require.Equal(t, "RSA", e.Certificates[1].PublicKey.Algorithm)
 	}
 	require.Len(t, versions, 4)
 	require.Len(t, tls13Ciphers, 3)
-	require.Len(t, names, 2)
+	require.Equal(t, map[string]bool{"service.example.test": true}, names)
+	namesMu.Lock()
+	defer namesMu.Unlock()
+	require.NotEmpty(t, receivedNames)
+	for _, name := range receivedNames {
+		require.Equal(t, "service.example.test", name)
+	}
 	require.True(t, algorithms["RSA"])
 	require.True(t, algorithms["EC"])
 	require.True(t, algorithms["Ed25519"])
+}
+
+func TestInventoryRejectsOtherSNIWithoutDialing(t *testing.T) {
+	for _, host := range []string{"service.example.test", "127.0.0.1", "::1"} {
+		_, err := Scan(t.Context(), host, 443, Options{ServerNames: []string{"other.example.test"}}, func(context.Context, string, string) (net.Conn, error) {
+			t.Fatal("unexpected dial for another SNI")
+			return nil, nil
+		})
+		require.ErrorContains(t, err, "SNI must match")
+	}
+}
+
+func TestIPInventoryDoesNotExpandSAN(t *testing.T) {
+	cert := testCertificates(t)[1]
+	var mu sync.Mutex
+	var received []string
+	listener := testTCPServer(t, func(conn net.Conn) {
+		_ = tls.Server(conn, &tls.Config{GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			mu.Lock()
+			received = append(received, hello.ServerName)
+			mu.Unlock()
+			return &cert, nil
+		}}).Handshake()
+	})
+	report := testScan(t, listener.Addr().String(), Options{Protocol: "tls", DiscoverNames: true})
+	require.True(t, report.Observed)
+	require.False(t, report.Truncated)
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotEmpty(t, received)
+	for _, name := range received {
+		require.Empty(t, name)
+	}
+	for _, e := range report.Evidence {
+		require.Empty(t, e.ServerName)
+		for _, c := range e.Certificates {
+			require.Empty(t, c.DNSNames)
+		}
+	}
 }
 
 func TestCertificateUnknownOIDAndKeyIdentity(t *testing.T) {

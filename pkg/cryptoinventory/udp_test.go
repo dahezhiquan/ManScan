@@ -29,13 +29,17 @@ func TestQUICInventory(t *testing.T) {
 		}
 	}()
 	t.Cleanup(func() { cancel(); _ = listener.Close(); <-done })
-	report := testScan(t, listener.Addr().String(), Options{Protocol: "quic", ServerNames: []string{"service.example.test"}, BudgetSeconds: 10})
+	report := testScan(t, listener.Addr().String(), Options{Protocol: "quic", DiscoverNames: true, BudgetSeconds: 10})
 	require.True(t, report.Observed)
 	require.False(t, report.Truncated)
 	versions := map[string]bool{}
 	for _, e := range report.Evidence {
+		require.Empty(t, e.ServerName)
 		require.Equal(t, "negotiated", e.Status, "%+v", e)
 		require.Len(t, e.Certificates, 2)
+		for _, c := range e.Certificates {
+			require.Empty(t, c.DNSNames)
+		}
 		require.NotEmpty(t, e.KeyExchange)
 		versions[e.Version] = true
 	}
