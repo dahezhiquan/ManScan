@@ -16,6 +16,7 @@ import (
 	syncutil "github.com/projectdiscovery/utils/sync"
 
 	_ "ManScan/pkg/js/generated/go/libbytes"
+	_ "ManScan/pkg/js/generated/go/libcryptoinventory"
 	_ "ManScan/pkg/js/generated/go/libdcerpc"
 	_ "ManScan/pkg/js/generated/go/libdcom"
 	_ "ManScan/pkg/js/generated/go/libfs"

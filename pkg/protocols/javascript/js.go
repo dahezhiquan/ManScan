@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"ManScan/pkg/cryptoinventory"
 	"ManScan/pkg/js/compiler"
 	"ManScan/pkg/js/gojs"
 	"ManScan/pkg/model"
@@ -647,7 +648,26 @@ func (request *Request) executeRequestWithPayloads(
 	}
 
 	request.options.Progress.IncrementActualRequests()
-	results, err := request.options.JsCompiler.ExecuteWithOptions(input.Context(), request.scriptCompiled, argsCopy,
+	var inventoryAttempts atomic.Int64
+	executionContext := cryptoinventory.WithAttemptHook(input.Context(), func(ctx context.Context) error {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if requestOptions.RateLimiter != nil {
+			if err := requestOptions.RateLimiter.TakeContext(ctx); err != nil {
+				return err
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		// The first attempt uses the existing JavaScript request count.
+		if inventoryAttempts.Add(1) > 1 {
+			requestOptions.Progress.IncrementActualRequests()
+		}
+		return nil
+	})
+	results, err := request.options.JsCompiler.ExecuteWithOptions(executionContext, request.scriptCompiled, argsCopy,
 		&compiler.ExecuteOptions{
 			ExecutionId:     requestOptions.Options.ExecutionId,
 			TimeoutVariants: requestOptions.Options.GetTimeouts(),

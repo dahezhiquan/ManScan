@@ -145,6 +145,14 @@ require (
 )
 
 require (
+	github.com/pion/dtls/v3 v3.0.7
+	github.com/pion/logging v0.2.4 // indirect
+	github.com/pion/transport/v3 v3.0.7 // indirect
+	github.com/quic-go/quic-go v0.54.1
+	go.uber.org/mock v0.6.0 // indirect
+)
+
+require (
 	github.com/Mzack9999/gopacket v0.0.0-20260720123648-429cac97ac7a // indirect
 	github.com/Ullaakut/nmap/v3 v3.1.0 // indirect
 	github.com/google/go-github/v92 v92.0.0 // indirect
@@ -397,7 +405,7 @@ require (
 	github.com/projectdiscovery/freeport v0.0.8 // indirect
 	github.com/projectdiscovery/ldapserver v1.0.2-0.20240219154113-dcc758ebc0cb // indirect
 	github.com/projectdiscovery/machineid v0.0.0-20250715113114-c77eb3567582 // indirect
-	github.com/refraction-networking/utls v1.8.2 // indirect
+	github.com/refraction-networking/utls v1.8.2
 	github.com/richardlehane/mscfb v1.0.4 // indirect
 	github.com/richardlehane/msoleps v1.0.4 // indirect
 	github.com/russross/blackfriday/v2 v2.1.0 // indirect

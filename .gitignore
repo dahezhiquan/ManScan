@@ -36,7 +36,18 @@
 
 # Generated docs
 /dsl.md
-/docs/
+/docs/*
+!/docs/CRYPTO_INVENTORY.md
+!/docs/templates/
+/docs/templates/*
+!/docs/templates/network/
+/docs/templates/network/*
+!/docs/templates/network/enumeration/
+/docs/templates/network/enumeration/*
+!/docs/templates/network/enumeration/asymmetric-crypto-inventory.yaml
+!/docs/templates/network/enumeration/asymmetric-crypto-inventory-quic.yaml
+!/docs/templates/network/enumeration/asymmetric-crypto-inventory-dtls.yaml
+!/docs/templates/network/enumeration/asymmetric-crypto-inventory-ikev2.yaml
 
 # Junk
 dist

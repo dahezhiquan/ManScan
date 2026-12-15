@@ -1,3 +1,27 @@
+## 2026-12-15 扩展网络非对称密码资产盘点
+
+- 新增目录 `pkg/cryptoinventory/`，提供无需账号认证的有界密码资产探测：
+  - `inventory.go`：统一端点、协议选择、SNI 队列、连接/时间预算、证据状态、部分覆盖标记及限速计数 hook；SNI 不改变连接目标。
+  - `certificate.go`：从证书 SPKI 解析主体公钥算法、OID、曲线、已知位数和公钥摘要；按服务端发送顺序记录整条证书链与证书摘要，未知算法保留 OID。
+  - `starttls.go`：新增 SMTP、IMAP、POP3、FTP、LDAP 和 PostgreSQL TLS 升级流程；对行长度、BER 长度、响应类型与状态做边界校验。
+  - `tls.go`：枚举 TLS 1.0–1.3 的本地支持套件；TLS 1.3 使用自定义 ClientHello 控制套件并分别尝试 RSA、ECDSA、Ed25519 签名能力，采集不同证书。
+  - `ssh.go`：直接读取结构化 KEXINIT，握手失败也保留主机密钥和 KEX 声明，未知算法不再被名称白名单过滤；单列扩展信号，分别探测可实现的主机密钥算法并输出密钥指纹、SPKI 指纹和位数。
+  - `udp.go`：通过扫描器已连接的 UDP socket 探测 QUIC v1/v2 和 DTLS 1.2；QUIC 采样不同组能力，DTLS 枚举证书认证套件，记录证书链并阻止 socket 目标变更。
+  - `ike.go`：新增 IKEv2 IKE_SA_INIT 组 14/19/20/31 探测、Cookie 单次重试和 4500 Non-ESP Marker；校验响应 SPI、交换类型、消息 ID、负载链、提案与 KE 公钥。仅记录认证前证据，不建立隧道。
+  - `inventory_test.go`：回环 TLS 服务验证多版本、多套件、多 SNI、不同公钥类型及证书链，并覆盖未知 OID、输入校验和取消预算。
+  - `starttls_test.go`：验证六类升级流程与拒绝/畸形响应。
+  - `ssh_test.go`：验证多种主机密钥以及未知 KEX、未知套件导致失败时完整声明仍保留。
+  - `udp_test.go`：回环 QUIC、DTLS 握手及套件枚举，覆盖 UDP 目标固定约束。
+  - `ike_test.go`：验证合法响应、报文截断、错误 SPI/负载/提案以及回环 Cookie 重试。
+- 新增 `pkg/js/libs/cryptoinventory/cryptoinventory.go`、`cryptoinventory_test.go`：暴露 `Probe` JSON 接口，复用扫描器网络策略与拨号，继承 Goja 的真实会话上下文，覆盖禁扫、缺失上下文、非法参数与取消。
+- 新增 `pkg/js/generated/go/libcryptoinventory/cryptoinventory.go`、`pkg/js/generated/ts/cryptoinventory.ts`：注册并说明 `nuclei/cryptoinventory`；`pkg/js/compiler/pool.go` 加载该模块。
+- 修改 `pkg/protocols/javascript/js.go`：为密码盘点各连接尝试接入可取消限速与实际请求计数；不改变普通 JavaScript 请求的计数路径。新增 `crypto_inventory_test.go`，验证四个模板可加载、UDP 适配、实际 TLS 命中和请求计数。
+- 修改 `pkg/protocols/ssl/certificate.go`：复用统一证书解析，保留原有 SSL 公钥字段；原有 RSA、EC、Ed25519 证书测试继续通过。
+- 根目录配套：`go.mod`、`go.sum` 固定 QUIC/DTLS 新依赖并声明 uTLS 直接依赖；`README.md` 添加使用导航；`.gitignore` 仅放行本次盘点说明和四个配套模板，其他生成文档仍忽略。
+- `docs/CRYPTO_INVENTORY.md` 说明配置、证据含义、调用示例和明确的覆盖边界；`docs/templates/network/enumeration/` 提供 TCP、QUIC、DTLS、IKEv2 模板。未修改外部模板仓库。增强 TCP 模板按输入端点选择协议，不再隐式补扫同主机的 22 端口，SSH 端口应加入目标清单。
+- 验证：仅执行 `pkg/cryptoinventory`（含 race）、`pkg/js/libs/cryptoinventory`、JavaScript 的 `TestCryptoInventoryTemplates` 和 SSL 的 `TestSSLProtocolCertificatePublicKey` 定向测试；不运行全仓库测试，不探测真实资产。
+- 边界：不承诺全部算法或全部 SNI；不覆盖 SSLv2/3、有限域 DHE TLS 套件、国密 TLS/TLCP、DTLS 1.0/1.3、IKEv1 或全部 IKE 提案组合；QUIC 套件为采样，SSH 声明不等于逐一验证。到达预算时显式返回部分覆盖。需重新构建扫描器并使用配套模板才启用增强能力。
+
 ## 2026-12-15 17:40 SSL 模板可读取服务端证书公钥算法
 
 - 变动目录：`pkg/protocols/ssl/`。
