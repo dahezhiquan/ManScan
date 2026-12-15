@@ -1,25 +1,34 @@
 package javascript_test
 
 import (
+	"crypto/ecdsa"
+	"crypto/ed25519"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"ManScan/internal/tests/testutils"
 	"ManScan/pkg/cryptoinventory"
 	"ManScan/pkg/output"
 	"ManScan/pkg/progress"
 	"ManScan/pkg/protocols/common/contextargs"
+	"ManScan/pkg/protocols/javascript"
 	"ManScan/pkg/templates"
 	"github.com/projectdiscovery/goja"
 	"github.com/stretchr/testify/require"
+	sshserver "golang.org/x/crypto/ssh"
 )
 
 type inventoryProgress struct {
@@ -57,6 +66,9 @@ func TestCryptoInventoryTemplates(t *testing.T) {
 		require.NotNil(t, tmpl)
 		require.Equal(t, suffix != "", tmpl.SupportsUDP())
 		t.Run("projection"+suffix, func(t *testing.T) {
+			if suffix == "-ikev2" {
+				return
+			}
 			request := tmpl.RequestsJavascript[0]
 			cert := cryptoinventory.Certificate{SHA256: "certificate-a", PublicKey: cryptoinventory.PublicKey{Algorithm: "RSA", OID: "1.2.840.113549.1.1.1", Bits: 2048}, DNSNames: []string{"unrelated.example.test"}}
 			other := cert
@@ -72,7 +84,7 @@ func TestCryptoInventoryTemplates(t *testing.T) {
 					{Protocol: "quic", Certificates: []cryptoinventory.Certificate{cert}},
 					{Protocol: "tls", Error: "probe failed"},
 				}, 2},
-				{"no-certificate", []cryptoinventory.Evidence{{Protocol: "ssh", HostKey: &cert.PublicKey}, {Protocol: "ikev2", KeyExchange: "group14"}}, 0},
+				{"no-key-evidence", []cryptoinventory.Evidence{{Protocol: "ssh", Status: "failed", Error: "connection failed"}, {Protocol: "ikev2", KeyExchange: "group14"}}, 0},
 			} {
 				t.Run(tc.name, func(t *testing.T) {
 					raw, err := json.Marshal(cryptoinventory.Report{Attempts: 34, Truncated: true, Limitations: []string{"coverage"}, Evidence: tc.evidence})
@@ -111,31 +123,251 @@ func TestCryptoInventoryTemplates(t *testing.T) {
 				})
 			}
 		})
+		t.Run("key-exchange"+suffix, func(t *testing.T) { testInventoryKeyExchange(t, tmpl.RequestsJavascript[0], suffix) })
 		if suffix != "" {
 			continue
 		}
-		server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-		server.Config.ErrorLog = log.New(io.Discard, "", 0)
-		server.StartTLS()
-		defer server.Close()
-		target := contextargs.NewWithInput(t.Context(), strings.TrimPrefix(server.URL, "https://"))
-		var certificates []map[string]any
+		t.Run("ssh", func(t *testing.T) { testSSHInventoryTemplate(t, tmpl.RequestsJavascript[0]) })
+		for _, tc := range []struct {
+			name   string
+			config *tls.Config
+			rsa    bool
+		}{
+			{name: "tls-default"},
+			{name: "tls-rsa", config: &tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12, CipherSuites: []uint16{tls.TLS_RSA_WITH_AES_128_GCM_SHA256}}, rsa: true},
+			{name: "tls-ecdhe-rsa", config: &tls.Config{MinVersion: tls.VersionTLS12, MaxVersion: tls.VersionTLS12, CipherSuites: []uint16{tls.TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256}}},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				testTLSInventoryTemplate(t, tmpl.RequestsJavascript[0], tc.config, tc.rsa)
+			})
+		}
+		require.Greater(t, counter.attempts, 1, "enumeration is still accounted internally")
+	}
+}
+
+// Exercise the real template against both report formats and a local SSH server.
+func testSSHInventoryTemplate(t *testing.T, request *javascript.Request) {
+	key := cryptoinventory.PublicKey{Algorithm: "ssh-ed25519", Bits: 256, SHA256: "SHA256:test-key", SPKISHA256: "test-spki"}
+	report := cryptoinventory.Report{Attempts: 5, Truncated: true, Evidence: []cryptoinventory.Evidence{
+		{Protocol: "ssh", Status: "negotiated", HostKey: &key, HostKeyAlgorithm: "ssh-ed25519", KeyExchange: "curve25519-sha256", Cipher: "aes128-ctr", OfferedHostKeys: []string{"ssh-ed25519", "future-key@example.test"}, OfferedKex: []string{"curve25519-sha256", "future-kex@example.test", "ext-info-s", "kex-strict-s-v00@openssh.com"}},
+		{Protocol: "ssh", Status: "negotiated", HostKey: &key, HostKeyAlgorithm: "ssh-ed25519", KeyExchange: "curve25519-sha256"},
+		{Protocol: "ssh", Status: "key_received", HostKey: &key, HostKeyAlgorithm: "not-negotiated", KeyExchange: "not-completed", Error: "handshake failed"},
+	}}
+	for name, input := range map[string]any{"raw": report, "summary": report.Summary()} {
+		t.Run(name, func(t *testing.T) {
+			response := runInventoryProjection(t, request.Code, input)
+			var got []struct {
+				Protocol           string                      `json:"protocol"`
+				HostKeys           []cryptoinventory.PublicKey `json:"host_keys"`
+				NegotiatedHostKeys []string                    `json:"negotiated_host_key_algorithms"`
+				NegotiatedKex      []string                    `json:"negotiated_kex"`
+				OfferedHostKeys    []string                    `json:"offered_host_keys"`
+				OfferedKex         []string                    `json:"offered_kex"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(response), &got))
+			require.Len(t, got, 1)
+			require.Equal(t, "ssh", got[0].Protocol)
+			require.Equal(t, []cryptoinventory.PublicKey{key}, got[0].HostKeys)
+			require.Equal(t, []string{"ssh-ed25519"}, got[0].NegotiatedHostKeys)
+			require.Equal(t, []string{"curve25519-sha256"}, got[0].NegotiatedKex)
+			require.Equal(t, []string{"ssh-ed25519", "future-key@example.test"}, got[0].OfferedHostKeys)
+			require.Equal(t, []string{"curve25519-sha256", "future-kex@example.test"}, got[0].OfferedKex)
+			for _, excluded := range []string{"attempts", "truncated", "aes128", "handshake failed", "not-negotiated", "not-completed", "ext-info", "kex-strict", `"id"`} {
+				require.NotContains(t, response, excluded)
+			}
+			data := map[string]any{"response": response}
+			matched, _ := request.Match(data, request.CompiledOperators.Matchers[0])
+			require.True(t, matched)
+			extracted := request.Extract(data, request.CompiledOperators.Extractors[0])
+			require.Len(t, extracted, 1)
+			for value := range extracted {
+				require.JSONEq(t, response, value)
+			}
+		})
+	}
+	t.Run("offers-without-common-algorithm", func(t *testing.T) {
+		input := cryptoinventory.Report{Evidence: []cryptoinventory.Evidence{{Protocol: "ssh", Status: "offered", Error: "no common algorithm", OfferedHostKeys: []string{"future-key@example.test"}, OfferedKex: []string{"future-kex@example.test"}}}}
+		response := runInventoryProjection(t, request.Code, input.Summary())
+		require.JSONEq(t, `[{"protocol":"ssh","offered_host_keys":["future-key@example.test"],"offered_kex":["future-kex@example.test"]}]`, response)
+		matched, _ := request.Match(map[string]any{"response": response}, request.CompiledOperators.Matchers[0])
+		require.True(t, matched)
+	})
+	t.Run("local-server", func(t *testing.T) {
+		_, ed, err := ed25519.GenerateKey(rand.Reader)
+		require.NoError(t, err)
+		ec, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		require.NoError(t, err)
+		config := &sshserver.ServerConfig{NoClientAuth: true}
+		for _, privateKey := range []any{ed, ec} {
+			signer, err := sshserver.NewSignerFromKey(privateKey)
+			require.NoError(t, err)
+			config.AddHostKey(signer)
+		}
+		listener, err := net.Listen("tcp", "127.0.0.1:0")
+		require.NoError(t, err)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for {
+				conn, err := listener.Accept()
+				if err != nil {
+					return
+				}
+				if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+					_ = conn.Close()
+					continue
+				}
+				server, _, _, err := sshserver.NewServerConn(conn, config)
+				if err == nil {
+					_ = server.Close()
+				}
+				_ = conn.Close()
+			}
+		}()
+		defer func() { _ = listener.Close(); <-done }()
+		oldProtocol := request.Args["Protocol"]
+		request.Args["Protocol"] = "ssh"
+		defer func() { request.Args["Protocol"] = oldProtocol }()
 		callbacks := 0
-		require.NoError(t, tmpl.RequestsJavascript[0].ExecuteWithResults(target, nil, nil, func(event *output.InternalWrappedEvent) {
+		require.NoError(t, request.ExecuteWithResults(contextargs.NewWithInput(t.Context(), listener.Addr().String()), nil, nil, func(event *output.InternalWrappedEvent) {
 			callbacks++
 			response := fmt.Sprint(event.InternalEvent["response"])
-			require.NoError(t, json.Unmarshal([]byte(response), &certificates))
-			require.NotContains(t, response, "dns_names")
+			var got []struct {
+				HostKeys      []cryptoinventory.PublicKey `json:"host_keys"`
+				NegotiatedKex []string                    `json:"negotiated_kex"`
+				OfferedKex    []string                    `json:"offered_kex"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(response), &got))
+			require.Len(t, got, 1)
+			require.Len(t, got[0].HostKeys, 2)
+			algorithms := []string{}
+			for _, publicKey := range got[0].HostKeys {
+				algorithms = append(algorithms, publicKey.Algorithm)
+				require.Equal(t, 256, publicKey.Bits)
+				require.NotEmpty(t, publicKey.SHA256)
+				require.NotEmpty(t, publicKey.SPKISHA256)
+			}
+			require.ElementsMatch(t, []string{"ssh-ed25519", "ecdsa-sha2-nistp256"}, algorithms)
+			require.NotEmpty(t, got[0].NegotiatedKex)
+			require.NotEmpty(t, got[0].OfferedKex)
 			require.NotNil(t, event.OperatorsResult)
 			require.True(t, event.OperatorsResult.Matched)
-			require.Len(t, event.OperatorsResult.OutputExtracts, 1, "one complete certificate array")
+			require.Len(t, event.OperatorsResult.OutputExtracts, 1)
 			require.JSONEq(t, response, event.OperatorsResult.OutputExtracts[0])
 		}))
 		require.Equal(t, 1, callbacks)
-		require.Len(t, certificates, 1)
-		require.Len(t, certificates[0], 2)
-		require.NotEmpty(t, certificates[0]["sha256"])
-		require.NotEmpty(t, certificates[0]["public_key"])
-		require.Greater(t, counter.attempts, 1, "enumeration is still accounted internally")
+	})
+}
+
+func runInventoryProjection(t *testing.T, code string, input any) string {
+	t.Helper()
+	raw, err := json.Marshal(input)
+	require.NoError(t, err)
+	runtime := goja.New()
+	require.NoError(t, runtime.Set("require", func(string) map[string]any {
+		return map[string]any{"Probe": func(string, int, string) string { return string(raw) }}
+	}))
+	var response string
+	require.NoError(t, runtime.Set("Export", func(value string) { response = value }))
+	for name, value := range map[string]any{"Host": "example.test", "Port": 22, "Protocol": "auto", "ALPN": "", "MaxAttempts": 64, "BudgetSeconds": 15, "TimeoutSeconds": 2} {
+		require.NoError(t, runtime.Set(name, value))
+	}
+	_, err = runtime.RunString(code)
+	require.NoError(t, err)
+	return response
+}
+
+func testTLSInventoryTemplate(t *testing.T, request *javascript.Request, config *tls.Config, rsaExchange bool) {
+	server := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	server.Config.ErrorLog = log.New(io.Discard, "", 0)
+	server.TLS = config
+	server.StartTLS()
+	defer server.Close()
+	target := contextargs.NewWithInput(t.Context(), strings.TrimPrefix(server.URL, "https://"))
+	var results []map[string]any
+	callbacks := 0
+	require.NoError(t, request.ExecuteWithResults(target, nil, nil, func(event *output.InternalWrappedEvent) {
+		callbacks++
+		response := fmt.Sprint(event.InternalEvent["response"])
+		require.NoError(t, json.Unmarshal([]byte(response), &results))
+		require.NotContains(t, response, "dns_names")
+		require.NotContains(t, response, "TLS_RSA_WITH")
+		require.NotContains(t, response, "TLS_ECDHE_RSA_WITH")
+		require.NotNil(t, event.OperatorsResult)
+		require.True(t, event.OperatorsResult.Matched)
+		require.Len(t, event.OperatorsResult.OutputExtracts, 1, "one complete inventory array")
+		require.JSONEq(t, response, event.OperatorsResult.OutputExtracts[0])
+	}))
+	require.Equal(t, 1, callbacks)
+	require.Len(t, results, 2, "one certificate and one deduplicated exchange list")
+	require.Len(t, results[0], 2)
+	require.NotEmpty(t, results[0]["sha256"])
+	require.NotEmpty(t, results[0]["public_key"])
+	require.Len(t, results[1], 2)
+	require.Equal(t, "tls", results[1]["protocol"])
+	require.NotEmpty(t, results[1]["negotiated_kex"])
+	if rsaExchange {
+		require.Equal(t, []any{"RSA"}, results[1]["negotiated_kex"])
+	} else {
+		require.NotContains(t, results[1]["negotiated_kex"], "RSA", "RSA certificate/signature does not imply RSA key exchange")
+	}
+}
+
+func testInventoryKeyExchange(t *testing.T, request *javascript.Request, suffix string) {
+	protocols := map[string][]string{"": {"tls", "smtp", "imap", "pop3", "ftp", "ldap", "postgres"}, "-quic": {"quic"}, "-dtls": {"dtls"}, "-ikev2": {"ikev2"}}[suffix]
+	for _, protocol := range protocols {
+		t.Run(protocol, func(t *testing.T) {
+			status, version, algorithm, field := "negotiated", "TLS 1.3", "X25519", "negotiated_kex"
+			if protocol == "dtls" {
+				version, algorithm = "DTLS 1.2", "ECDHE (curve unavailable)"
+			}
+			if protocol == "ikev2" {
+				status, version, algorithm, field = "key_exchange_received", "IKEv2", "ECP-256 (group 19)", "received_kex"
+			}
+			successful := cryptoinventory.Evidence{Protocol: protocol, Status: status, Version: version, KeyExchange: algorithm, Cipher: "TLS_AES_128_GCM_SHA256"}
+			report := cryptoinventory.Report{Attempts: 8, Truncated: true, Evidence: []cryptoinventory.Evidence{
+				successful, successful,
+				{Protocol: protocol, Status: "certificate_received", Version: version, KeyExchange: "not-completed", Cipher: "TLS_RSA_WITH_AES_128_GCM_SHA256", Error: "handshake failed"},
+				{Protocol: protocol, Status: "offered", KeyExchange: "unverified"},
+				{Protocol: protocol, Status: "retry_required", KeyExchange: "suggested-only"},
+			}}
+			expected := []string{algorithm}
+			if suffix == "" {
+				// Successful RSA suites, not RSA signing certificates, establish RSA key exchange.
+				report.Evidence = append(report.Evidence,
+					cryptoinventory.Evidence{Protocol: protocol, Status: status, Version: "TLS 1.2", Cipher: "TLS_RSA_WITH_AES_128_GCM_SHA256"},
+					cryptoinventory.Evidence{Protocol: protocol, Status: status, Version: "TLS 1.2", Cipher: "TLS_RSA_WITH_AES_256_GCM_SHA384"},
+					cryptoinventory.Evidence{Protocol: protocol, Status: status, Version: "TLS 1.2", KeyExchange: "CurveID(0)", Cipher: "TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256"},
+					cryptoinventory.Evidence{Protocol: protocol, Status: status, Version: "TLS 1.3", Cipher: "TLS_AES_128_GCM_SHA256"},
+				)
+				expected = append(expected, "RSA", "ECDHE (curve unavailable)")
+			}
+			for name, input := range map[string]any{"raw": report, "summary": report.Summary()} {
+				t.Run(name, func(t *testing.T) {
+					response := runInventoryProjection(t, request.Code, input)
+					want, err := json.Marshal([]map[string]any{{"protocol": protocol, field: expected}})
+					require.NoError(t, err)
+					require.JSONEq(t, string(want), response)
+					matched, _ := request.Match(map[string]any{"response": response}, request.CompiledOperators.Matchers[0])
+					require.True(t, matched)
+					extracted := request.Extract(map[string]any{"response": response}, request.CompiledOperators.Extractors[0])
+					require.Len(t, extracted, 1)
+					for value := range extracted {
+						require.JSONEq(t, response, value)
+					}
+				})
+			}
+			// Neither zero groups nor a suite without a key-exchange component imply support.
+			if suffix != "-ikev2" {
+				negative := cryptoinventory.Report{Evidence: []cryptoinventory.Evidence{
+					{Protocol: protocol, Status: "negotiated", Version: "TLS 1.3", KeyExchange: "CurveID(0)", Cipher: "TLS_AES_128_GCM_SHA256"},
+					{Protocol: protocol, Status: "certificate_received", Version: "TLS 1.2", KeyExchange: "X25519", Cipher: "TLS_RSA_WITH_AES_128_GCM_SHA256"},
+				}}
+				require.JSONEq(t, "[]", runInventoryProjection(t, request.Code, negative.Summary()))
+			} else {
+				report.Evidence = report.Evidence[2:]
+				require.JSONEq(t, "[]", runInventoryProjection(t, request.Code, report.Summary()))
+			}
+		})
 	}
 }

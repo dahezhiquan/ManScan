@@ -1,3 +1,16 @@
+## 2026-12-15 恢复 TLS 系列及 IKEv2 密钥交换输出
+
+- 直接修正外部 `manscan-templates/network/enumeration/` 中四个盘点模板的投影逻辑：TCP 模板恢复 TLS/六类 STARTTLS 的密钥交换，QUIC/DTLS 模板恢复已协商的交换组，使用按协议去重的 `negotiated_kex`；保留证书和此前恢复的 SSH 信息。只从成功协商的旧版 TLS 套件提取传统 RSA 密钥交换，不从 RSA 证书或 TLS 1.3 对称套件推断密钥交换；ECDHE 无具体曲线时明确标为曲线不可用。
+- IKEv2 模板恢复已收到并校验的 DH/ECDH 组，使用 `received_kex`，不把 Cookie、建议组、声明或认证前交换误记为已认证连接。
+- `pkg/protocols/javascript/crypto_inventory_test.go`：增加原始/汇总报告下四模板的密钥交换去重验证，覆盖六类 STARTTLS、传统 RSA、未知曲线占位过滤、失败记录不混入、IKE 证据强度、单个完整 JSON 数组提取；扩展本地 TLS 服务测试，分别验证默认 TLS、仅传统 RSA 和仅 ECDHE_RSA 套件，并继续运行已有 SSH 双主机密钥测试。
+- 保持不输出 SAN、对称套件、扫描次数、覆盖信息和错误；未修改扫描引擎或新增模板副本，无需重新编译，更新模板后重新扫描生效。
+
+## 2026-12-15 恢复 SSH 非对称算法盘点输出
+
+- 修正此前仅投影证书造成 SSH 信息全部被过滤的问题。直接修改外部 `manscan-templates/network/enumeration/asymmetric-crypto-inventory.yaml`，在现有 JSON 数组中合并一项 SSH 结果，保留去重后的主机公钥、位数、指纹、已协商主机密钥算法及 KEX、服务端声明的主机密钥算法及 KEX。兼容原始报告和汇总报告，保留未知声明名称并排除扩展标记；只有已完成握手的算法进入 `negotiated_*`，声明列表使用 `offered_*`。
+- `pkg/protocols/javascript/crypto_inventory_test.go`：新增原始与汇总报告兼容、重复公钥去重、未知声明、失败握手不误记为已协商，以及本地 Ed25519/ECDSA 双主机密钥 SSH 服务的模板执行回归验证。原有 TLS 证书数组和其他模板验证继续保留。
+- 输出仍为一个 JSON 数组，不恢复对称套件、SAN、扫描统计、错误和临时编号。此次修正仅恢复 TCP 模板的 SSH 输出，不改动其他三个模板或扫描引擎，无需重新编译。
+
 ## 2026-12-15 证书盘点仅输出去重证书数组
 
 - 按用户明确要求，直接修改外部 `manscan-templates/network/enumeration/` 下四个 `asymmetric-crypto-inventory*.yaml` 模板：输出一个只含证书指纹和公钥信息的去重 JSON 数组，去掉 SAN、扫描元数据、协商详情、错误和临时编号；无证书时不命中。
