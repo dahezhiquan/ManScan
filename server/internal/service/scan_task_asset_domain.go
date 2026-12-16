@@ -29,6 +29,7 @@ import (
 	"ManScan/pkg/catalog/config"
 	"ManScan/pkg/projectfile"
 	"ManScan/pkg/protocols/common/contextargs"
+	"ManScan/pkg/protocols/common/protocolstate"
 	"ManScan/pkg/utils"
 	"ManScan/server/internal/model/dto"
 	"ManScan/server/internal/pkg/monitoring"
@@ -797,7 +798,12 @@ func probeAssetDomainLiveness(ctx context.Context, request dto.CreateScanTaskReq
 	}
 	limiter := utils.GetRateLimiter(ctx, assetDomainProbeRateLimit(request.RateLimit), assetDomainProbeRateLimitDuration(request.RateLimitDuration))
 	defer limiter.Stop()
-	httpClient := newAssetDomainWappalyzerHTTPClient(request, limiter)
+	httpClient, err := newAssetDomainWappalyzerHTTPClient(request, limiter)
+	if err != nil {
+		return assetDomainLivenessProbeResult{}, err
+	}
+	defer httpClient.HTTPClient.CloseIdleConnections()
+	defer httpClient.HTTPClient2.CloseIdleConnections()
 	projectCache := newAssetDomainProjectCache(request)
 	if projectCache != nil {
 		defer projectCache.Close()
@@ -1005,9 +1011,18 @@ type assetDomainProbeStatusRecorderKey struct{}
 type assetDomainProbeStatsStateKey struct{}
 
 type assetDomainProbeStatusTransport struct {
-	base      http.RoundTripper
-	limiter   *ratelimit.Limiter
-	userAgent string
+	base             http.RoundTripper
+	limiter          *ratelimit.Limiter
+	userAgent        string
+	policy           *protocolstate.HostPolicy
+	proxy            func(*http.Request) (*url.URL, error)
+	checkResolvedIPs bool
+}
+
+func (t assetDomainProbeStatusTransport) CloseIdleConnections() {
+	if transport, ok := t.base.(interface{ CloseIdleConnections() }); ok {
+		transport.CloseIdleConnections()
+	}
 }
 
 type assetDomainProjectCache struct {
@@ -1058,6 +1073,36 @@ func (c *assetDomainProjectCache) Close() {
 }
 
 func (t assetDomainProbeStatusTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if t.policy != nil {
+		host := req.URL.Hostname()
+		if !t.policy.Target.Validate(host) || !t.policy.Target.Validate(req.URL.Host) {
+			return nil, protocolstate.ErrHostDenied.Msgf(host)
+		}
+		// A proxied connection dials the proxy rather than the target. Validate
+		// the target separately, including on every redirected request.
+		if t.checkResolvedIPs && t.proxy != nil {
+			proxyURL, err := t.proxy(req)
+			if err != nil {
+				return nil, err
+			}
+			if proxyURL != nil {
+				addresses, err := net.DefaultResolver.LookupIPAddr(req.Context(), host)
+				if err != nil {
+					return nil, err
+				}
+				allowed := false
+				for _, address := range addresses {
+					if t.policy.Resolved.Validate(address.IP.String()) {
+						allowed = true
+						break
+					}
+				}
+				if !allowed {
+					return nil, protocolstate.ErrHostDenied.Msgf(host)
+				}
+			}
+		}
+	}
 	if t.limiter != nil {
 		t.limiter.Take()
 		if err := req.Context().Err(); err != nil {
@@ -1172,7 +1217,11 @@ func assetDomainProbeUserAgent(headers []string) string {
 	return userAgent
 }
 
-func newAssetDomainWappalyzerHTTPClient(request dto.CreateScanTaskRequest, limiter *ratelimit.Limiter) *retryablehttp.Client {
+func newAssetDomainWappalyzerHTTPClient(request dto.CreateScanTaskRequest, limiter *ratelimit.Limiter) (*retryablehttp.Client, error) {
+	policy, err := protocolstate.NewHostPolicy(request.ExcludeTargets, !request.BlockResolvedIPs, false)
+	if err != nil {
+		return nil, fmt.Errorf("invalid preflight network policy: %w", err)
+	}
 	options := retryablehttp.DefaultOptionsSingle
 	options.RetryMax = defaultInt(request.Retries, 1)
 	options.Timeout = time.Duration(defaultInt(request.Timeout, defaultScanTimeout)) * time.Second
@@ -1184,14 +1233,21 @@ func newAssetDomainWappalyzerHTTPClient(request dto.CreateScanTaskRequest, limit
 	}
 	options.WrapTransport = func(base http.RoundTripper) http.RoundTripper {
 		transport := base
-		if proxyURL != nil {
-			if httpTransport, ok := base.(*http.Transport); ok {
-				cloned := httpTransport.Clone()
+		var proxyResolver func(*http.Request) (*url.URL, error)
+		if httpTransport, ok := base.(*http.Transport); ok {
+			cloned := httpTransport.Clone()
+			cloned.DialContext = policy.DialContext
+			// The inherited TLS dialer bypasses DialContext; let net/http perform
+			// TLS over the policy-checked connection for both HTTP transports.
+			cloned.DialTLSContext = nil
+			cloned.DialTLS = nil
+			if proxyURL != nil {
 				cloned.Proxy = http.ProxyURL(proxyURL)
-				transport = cloned
 			}
+			transport = cloned
+			proxyResolver = cloned.Proxy
 		}
-		return assetDomainProbeStatusTransport{base: transport, limiter: limiter, userAgent: assetDomainProbeUserAgent(request.CustomHeaders)}
+		return assetDomainProbeStatusTransport{base: transport, limiter: limiter, userAgent: assetDomainProbeUserAgent(request.CustomHeaders), policy: policy, proxy: proxyResolver, checkResolvedIPs: request.BlockResolvedIPs}
 	}
 	client := retryablehttp.NewClient(options)
 	maxRedirects := defaultInt(request.MaxRedirects, 10)
@@ -1206,7 +1262,7 @@ func newAssetDomainWappalyzerHTTPClient(request dto.CreateScanTaskRequest, limit
 	}
 	client.HTTPClient.CheckRedirect = redirectPolicy
 	client.HTTPClient2.CheckRedirect = redirectPolicy
-	return client
+	return client, nil
 }
 
 func doAssetDomainWappalyzerRequest(ctx context.Context, client *retryablehttp.Client, projectCache *assetDomainProjectCache, targetURL string, state *scanruntime.State) (*assetDomainProbeHTTPResponse, error) {
@@ -1415,6 +1471,7 @@ func buildAssetDomainFingerprintTemplateCLIArgs(request dto.CreateScanTaskReques
 		}
 	}
 
+	args = append(args, fmt.Sprintf("-ignore-resolved-ip-exclusions=%t", !request.BlockResolvedIPs))
 	appendBool(request.ScanAllIPs, "-sa")
 	appendBool(request.NoInteractsh, "-no-interactsh")
 	appendBool(request.FollowRedirects, "-fr")

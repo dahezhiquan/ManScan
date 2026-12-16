@@ -105,20 +105,11 @@ func isValidHost(options *types.Options, targetUrl string) bool {
 		return true
 	}
 
-	np := dialers.NetworkPolicy
-	if np == nil {
-		// no policy present: deny rather than allow.
-		return false
-	}
-
 	urlx, err := urlutil.Parse(targetUrl)
 	if err != nil {
-		// not a valid url
 		return false
 	}
-	targetUrl = urlx.Hostname()
-	_, ok = np.ValidateHost(targetUrl)
-	return ok
+	return isDialerHostAllowed(dialers, urlx.Hostname())
 }
 
 // IsHostAllowed checks if the host is allowed by network policy
@@ -128,25 +119,34 @@ func IsHostAllowed(executionId string, targetUrl string) bool {
 		return true
 	}
 
-	np := dialers.NetworkPolicy
-	if np == nil {
-		// no policy present: deny rather than allow.
+	host := targetUrl
+	if parsed, _, err := net.SplitHostPort(targetUrl); err == nil {
+		host = parsed
+	}
+	return isDialerHostAllowed(dialers, host)
+}
+
+func isDialerHostAllowed(dialers *Dialers, host string) bool {
+	if dialers.NetworkPolicy == nil || !dialers.NetworkPolicy.Validate(host) {
 		return false
 	}
-
-	sepCount := strings.Count(targetUrl, ":")
-	if sepCount > 1 {
-		// most likely a ipv6 address (parse url and validate host)
-		return np.Validate(targetUrl)
+	policy := dialers.PolicyForAddress(host)
+	if net.ParseIP(strings.Trim(host, "[]")) != nil {
+		return policy.Validate(host)
 	}
-	if sepCount == 1 {
-		host, _, _ := net.SplitHostPort(targetUrl)
-		if _, ok := np.ValidateHost(host); !ok {
-			return false
+	if dialers.Fastdialer == nil {
+		return false
+	}
+	data, err := dialers.Fastdialer.GetDNSData(host)
+	if err != nil || data == nil {
+		return false
+	}
+	for _, addresses := range [][]string{data.A, data.AAAA} {
+		for _, ip := range addresses {
+			if policy.Validate(ip) {
+				return true
+			}
 		}
-		return true
 	}
-	// just a hostname or ip without port
-	_, ok = np.ValidateHost(targetUrl)
-	return ok
+	return false
 }

@@ -1,3 +1,18 @@
+## 2026-12-16 11:52 扫描任务增加域名解析 IP 禁扫开关
+
+- 变动目录：`cmd/nuclei/`、`internal/runner/`、`pkg/types/`、`pkg/input/provider/list/`、`pkg/protocols/common/protocolstate/`、`pkg/js/libs/cryptoinventory/`；同步修改 `server/` 的任务配置、数据库字段迁移、预检和接口文档。按用户授权同步修改独立前端仓库。
+- `pkg/types/types.go`、`cmd/nuclei/main.go`：增加并在配置复制时保留 `IgnoreResolvedIPExclusions` / `-ignore-resolved-ip-exclusions`，供服务端显式控制。独立 CLI 默认保持原有严格行为；服务端任务的 `block_resolved_ips` 默认 `false`，显式传入忽略解析 IP 禁扫参数，开启时显式传入 `false`。
+- `pkg/protocols/common/protocolstate/host_policy.go`：统一构建原始目标和解析后地址两套策略。关闭任务开关时忽略域名解析地址的用户禁扫规则，原始 IP、主机名及独立内网访问限制继续校验；Fastdialer 通过拨号回调校验原始主机，HTTP 预检先过滤解析地址，再连接被检查的地址。
+- `pkg/protocols/common/protocolstate/state.go`、`dialers.go`：初始化和存储两套策略，开关变化时重建当前执行实例的拨号器，避免沿用旧连接缓存；保留默认 DNS 系统回退。`headless.go`：主机校验复用扫描器解析缓存并按域名/直接 IP 选择地址策略。
+- `pkg/js/libs/cryptoinventory/cryptoinventory.go`：密码盘点入口校验选择对应的地址策略，避免域名入口与实际拨号行为不一致；`cryptoinventory_test.go` 同步验证函数参数。
+- `pkg/input/provider/list/hmap.go`：扫描全部解析地址时，根据开关决定是否用派生的 `CustomIP` 匹配禁扫，直接 IP 和域名规则仍生效。`internal/runner/inputs.go`：HTTP 输入探测使用解析地址策略，并单独校验原始主机。
+- 新增 `pkg/protocols/common/protocolstate/host_policy_test.go` 和 `pkg/input/provider/list/resolved_ip_exclusions_test.go`：验证本地 DNS/实际连接、开关双态、直接 IP、域名、IPv6、独立内网限制、同执行实例重建、派生地址过滤。
+- 服务端 `block_resolved_ips` 保存并用于配置回填、重新扫描、恢复、HTTP 预检、主动指纹与主扫描参数；启动时幂等新增数据库列，旧任务缺省为关闭。API 文档给出双态行为、示例和兼容说明。
+- HTTP 预检的 HTTPS 连接复用策略校验后的拨号过程；代理请求及重定向单独检查原始目标，关闭开关时保留代理端解析能力，开启时检查本地解析地址。代理端实际 DNS 结果仍由代理决定。任务结束时向底层传输释放空闲连接。
+- 独立前端 `src/pages/ScanTaskCreatePage.vue`：在“指定扫描目标与范围”增加默认关闭的“禁止域名解析的IP”，复用现有开关/提示样式，说明双态、共享 IP 影响和仍然生效的原始目标规则，显式提交布尔值。`src/utils/scanTaskRecreateDraft.js` 保留回填；新增定向单元/浏览器用例和 `playwright.scans.config.js`，同步 `SERVER_API.md`、`FE_API.md`。
+- 验证：相关策略与输入过滤用例、DNS 回退及竞态测试、密码盘点入口测试、服务端任务配置/重新扫描/回填/预检测试、数据库迁移用例、HTTP 输入预检回归、CLI 与服务启动包编译检查通过。前端回填单元测试、两种主题各自明暗模式的四个浏览器用例和生产构建通过；构建保留既有 bundle 体积提示。仅使用虚构域名和本地服务测试，未运行全仓库测试。
+- 生效方式：重新构建并重启服务端及扫描器、更新前端。端口发现阶段针对直接 IP 的禁扫保持原有行为；本开关不会保证恢复所有未命中目标。
+
 ## 2026-12-16 11:04 扫描器 DNS 无结果时回退系统解析
 
 - 变动目录：`pkg/protocols/common/protocolstate/`、`pkg/types/`、`cmd/nuclei/`。

@@ -230,7 +230,10 @@ http:
 			t.Fatal(err)
 		}
 		t.Cleanup(state.Close)
-		client := newAssetDomainWappalyzerHTTPClient(dto.CreateScanTaskRequest{Timeout: 2}, nil)
+		client, err := newAssetDomainWappalyzerHTTPClient(dto.CreateScanTaskRequest{Timeout: 2}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
 		result, err := probeAssetDomainTarget(context.Background(), client, nil, nil, server.URL, nil, state, matchers, nil, enabled)
 		if err != nil || result.PandoraFiltered != enabled {
 			t.Fatalf("unexpected redirected result: %+v, err=%v", result, err)

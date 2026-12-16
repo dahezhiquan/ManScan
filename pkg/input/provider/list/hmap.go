@@ -44,15 +44,16 @@ type excludedInput struct {
 // ListInputProvider is a hmap/filekv backed nuclei ListInputProvider provider
 // it supports list type of input ex: urls,file,stdin,uncover,etc. (i.e just url not complete request/response)
 type ListInputProvider struct {
-	ipOptions         *ipOptions
-	inputCount        int64
-	excludedCount     int64
-	dupeCount         int64
-	skippedCount      int64
-	hostMap           *hybrid.HybridMap
-	excludedHosts     map[string]string
-	hostMapStream     *filekv.FileDB
-	hostMapStreamOnce sync.Once
+	ignoreResolvedIPExclusions bool
+	ipOptions                  *ipOptions
+	inputCount                 int64
+	excludedCount              int64
+	dupeCount                  int64
+	skippedCount               int64
+	hostMap                    *hybrid.HybridMap
+	excludedHosts              map[string]string
+	hostMapStream              *filekv.FileDB
+	hostMapStreamOnce          sync.Once
 	sync.Once
 }
 
@@ -76,7 +77,8 @@ func New(opts *Options) (*ListInputProvider, error) {
 	}
 
 	input := &ListInputProvider{
-		hostMap: hm,
+		hostMap:                    hm,
+		ignoreResolvedIPExclusions: options.IgnoreResolvedIPExclusions,
 		ipOptions: &ipOptions{
 			ScanAllIPs: options.ScanAllIPs,
 			IPV4:       sliceutil.Contains(options.IPVersion, "4"),
@@ -543,7 +545,7 @@ func (i *ListInputProvider) delItem(targets ...*contextargs.MetaInput) {
 			return nil
 		}
 		for _, pt := range parsed {
-			if pt.matches(tmpUrl.Hostname(), tmpUrl.Port(), tmpUrl.Host, tmpMetaInput.CustomIP) {
+			if pt.matches(tmpUrl.Hostname(), tmpUrl.Port(), tmpUrl.Host, i.exclusionIP(tmpMetaInput.CustomIP)) {
 				keysToDelete = append(keysToDelete, excludedInput{key: tmpKey, target: tmpMetaInput.Input, rule: pt.raw})
 				break
 			}
@@ -603,7 +605,7 @@ func (i *ListInputProvider) removeTargets(targets []string) {
 				return nil
 			}
 			for _, cidr := range cidrs {
-				if (exclusionRule{network: cidr}).matches(parsed.Hostname(), parsed.Port(), parsed.Host, mi.CustomIP) {
+				if (exclusionRule{network: cidr}).matches(parsed.Hostname(), parsed.Port(), parsed.Host, i.exclusionIP(mi.CustomIP)) {
 					keysToDelete = append(keysToDelete, excludedInput{key: key, target: mi.Input, rule: cidr.String()})
 					break
 				}
@@ -634,4 +636,12 @@ func (i *ListInputProvider) removeTargets(targets []string) {
 		}
 		i.delItem(metaInputs...)
 	}
+}
+
+// exclusionIP omits derived addresses when exclusions apply only to literal targets.
+func (i *ListInputProvider) exclusionIP(ip string) string {
+	if i.ignoreResolvedIPExclusions {
+		return ""
+	}
+	return ip
 }

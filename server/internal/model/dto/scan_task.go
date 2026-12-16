@@ -13,6 +13,7 @@ type CreateScanTaskRequest struct {
 	Targets                       []string `json:"targets"`
 	InlineTargetsList             string   `json:"inline_targets_list"`
 	ExcludeTargets                []string `json:"exclude_targets"`
+	BlockResolvedIPs              bool     `json:"block_resolved_ips"`
 	ScanAllIPs                    bool     `json:"scan_all_ips"`
 	IPVersion                     []string `json:"ip_version"`
 	InputFileMode                 string   `json:"input_file_mode"`

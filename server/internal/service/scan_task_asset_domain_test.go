@@ -118,7 +118,10 @@ func TestAssetDomainProbeUsesTaskUserAgent(t *testing.T) {
 	}))
 	defer server.Close()
 	request := dto.CreateScanTaskRequest{CustomHeaders: []string{"X-Test: one", "user-agent: Task-Agent/1.0", "User-Agent: Task-Agent/2.0"}}
-	client := newAssetDomainWappalyzerHTTPClient(request, nil)
+	client, err := newAssetDomainWappalyzerHTTPClient(request, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := doAssetDomainWappalyzerRequest(context.Background(), client, nil, server.URL, nil); err != nil {
 		t.Fatal(err)
 	}

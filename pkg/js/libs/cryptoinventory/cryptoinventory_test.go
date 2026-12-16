@@ -73,7 +73,7 @@ func TestValidateInventoryHost(t *testing.T) {
 			policy, err := networkpolicy.New(networkpolicy.Options{DenyList: tc.deny})
 			require.NoError(t, err)
 			calls := 0
-			err = validateInventoryHost("inventory.example.test", policy, func(host string) (*retryabledns.DNSData, error) {
+			err = validateInventoryHost("inventory.example.test", policy, policy, func(host string) (*retryabledns.DNSData, error) {
 				require.Equal(t, "inventory.example.test", host)
 				calls++
 				return tc.data, tc.resolveErr
@@ -92,7 +92,7 @@ func TestValidateInventoryHost(t *testing.T) {
 		})
 	}
 	// An uninitialized policy must not resolve or permit a host.
-	err := validateInventoryHost("inventory.example.test", nil, func(string) (*retryabledns.DNSData, error) {
+	err := validateInventoryHost("inventory.example.test", nil, nil, func(string) (*retryabledns.DNSData, error) {
 		t.Fatal("resolver called without a network policy")
 		return nil, nil
 	})

@@ -67,6 +67,9 @@ func Run() error {
 	if err := db.AutoMigrate(&entity.ScanTaskPortScan{}); err != nil {
 		return fmt.Errorf("初始化端口扫描配置表失败: %w", err)
 	}
+	if err := repository.MigrateScanTaskResolvedIPPolicy(context.Background(), db); err != nil {
+		return fmt.Errorf("初始化域名解析 IP 禁扫配置失败: %w", err)
+	}
 	scanTaskRepository := repository.NewScanTaskRepository(db)
 	vulnerabilityRepository := repository.NewVulnerabilityRepository(db)
 	assetDomainRepository := repository.NewAssetDomainRepository(db)

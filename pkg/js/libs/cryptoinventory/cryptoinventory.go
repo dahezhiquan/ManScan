@@ -41,7 +41,7 @@ func Probe(ctx context.Context, host string, port int, optionsJSON string) (stri
 	if id == "" || dialers == nil || dialers.Fastdialer == nil {
 		return "", errors.New("inventory requires initialized scanner dialers")
 	}
-	if err := validateInventoryHost(host, dialers.NetworkPolicy, dialers.Fastdialer.GetDNSData); err != nil {
+	if err := validateInventoryHost(host, dialers.NetworkPolicy, dialers.PolicyForAddress(host), dialers.Fastdialer.GetDNSData); err != nil {
 		return "", err
 	}
 	report, err := cryptoinventory.Scan(ctx, host, port, options, libnet.Dial)
@@ -56,10 +56,9 @@ func Probe(ctx context.Context, host string, port int, optionsJSON string) (stri
 }
 
 // validateInventoryHost uses the same DNS resolver/cache as the connection path.
-// IsHostAllowed uses the system resolver and conflates DNS failure with denial.
-// Keep this check for proxy connections, where the dialer validates the proxy IP.
-func validateInventoryHost(host string, policy *networkpolicy.NetworkPolicy, resolve func(string) (*retryabledns.DNSData, error)) error {
-	if policy == nil || !policy.Validate(host) {
+// Keep distinct DNS errors and validate proxy targets before dialing the proxy.
+func validateInventoryHost(host string, policy, addressPolicy *networkpolicy.NetworkPolicy, resolve func(string) (*retryabledns.DNSData, error)) error {
+	if policy == nil || addressPolicy == nil || !policy.Validate(host) {
 		return protocolstate.ErrHostDenied.Msgf(host)
 	}
 	data, err := resolve(host)
@@ -71,7 +70,7 @@ func validateInventoryHost(host string, policy *networkpolicy.NetworkPolicy, res
 	}
 	for _, addresses := range [][]string{data.A, data.AAAA} {
 		for _, address := range addresses {
-			if policy.Validate(address) {
+			if addressPolicy.Validate(address) {
 				return nil
 			}
 		}

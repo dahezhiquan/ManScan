@@ -117,7 +117,10 @@ func (r *Runner) initializeTemplatesHTTPInput() (*hybrid.HybridMap, error) {
 		return nil, fmt.Errorf("dialers not initialized for %s", r.options.ExecutionId)
 	}
 
-	httpxOptions.NetworkPolicy = dialers.NetworkPolicy
+	httpxOptions.NetworkPolicy = dialers.ResolvedIPPolicy
+	if httpxOptions.NetworkPolicy == nil {
+		httpxOptions.NetworkPolicy = dialers.NetworkPolicy
+	}
 	httpxClient, err := httpx.New(&httpxOptions)
 	if err != nil {
 		return nil, errors.Wrap(err, "could not create httpx client")
@@ -139,6 +142,11 @@ func (r *Runner) initializeTemplatesHTTPInput() (*hybrid.HybridMap, error) {
 		go func(input string) {
 			defer swg.Done()
 
+			parsed, err := url.Parse("http://" + input)
+			if err != nil || parsed.Hostname() == "" || dialers.NetworkPolicy == nil ||
+				!dialers.NetworkPolicy.Validate(parsed.Hostname()) || !dialers.NetworkPolicy.Validate(parsed.Host) {
+				return
+			}
 			if result := utils.ProbeURL(input, httpxClient); result != "" {
 				count.Add(1)
 				_ = hm.Set(input, []byte(result))

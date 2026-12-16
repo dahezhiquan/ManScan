@@ -33,6 +33,15 @@ type scanTaskRepository struct {
 	db *gorm.DB
 }
 
+// MigrateScanTaskResolvedIPPolicy adds only the new task option, defaulting existing tasks to false.
+func MigrateScanTaskResolvedIPPolicy(ctx context.Context, db *gorm.DB) error {
+	db = db.WithContext(ctx)
+	if db.Migrator().HasColumn(&entity.ScanTask{}, "BlockResolvedIPs") {
+		return nil
+	}
+	return db.Migrator().AddColumn(&entity.ScanTask{}, "BlockResolvedIPs")
+}
+
 func NewScanTaskRepository(db *gorm.DB) ScanTaskRepository {
 	return &scanTaskRepository{db: db}
 }

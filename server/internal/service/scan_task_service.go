@@ -230,6 +230,7 @@ func (s *scanTaskService) createFromNormalizedPlan(ctx context.Context, plan *no
 		Targets:                       mustJSON(plan.CollectedTargets),
 		InlineTargetsList:             nullableString(request.InlineTargetsList),
 		ExcludeTargets:                mustJSON(cleanStringSlice(request.ExcludeTargets)),
+		BlockResolvedIPs:              request.BlockResolvedIPs,
 		ScanAllIPs:                    request.ScanAllIPs,
 		IPVersion:                     mustJSON(cleanStringSlice(request.IPVersion)),
 		InputFileMode:                 firstNonEmpty(strings.TrimSpace(request.InputFileMode), "list"),
@@ -1649,6 +1650,7 @@ func normalizedTaskRequestFromTask(task *entity.ScanTask) (*normalizedTaskReques
 		Targets:                       decodeJSONStringSlice(task.Targets),
 		InlineTargetsList:             derefString(task.InlineTargetsList),
 		ExcludeTargets:                decodeJSONStringSlice(task.ExcludeTargets),
+		BlockResolvedIPs:              task.BlockResolvedIPs,
 		ScanAllIPs:                    task.ScanAllIPs,
 		IPVersion:                     decodeJSONStringSlice(task.IPVersion),
 		InputFileMode:                 task.InputFileMode,
@@ -1857,6 +1859,7 @@ func buildScanCLIArgs(request dto.CreateScanTaskRequest, taskDir, targetsFile, r
 
 	appendBool(request.ScanAllIPs, "-sa")
 	appendBool(request.NewTemplates, "-nt")
+	args = append(args, fmt.Sprintf("-ignore-resolved-ip-exclusions=%t", !request.BlockResolvedIPs))
 	appendBool(request.AutomaticScan, "-as")
 	appendBool(request.DAST, "-dast")
 	appendBool(request.EnableCodeTemplates, "-code")

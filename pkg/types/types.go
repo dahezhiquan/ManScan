@@ -91,6 +91,8 @@ type Options struct {
 	Targets goflags.StringSlice
 	// ExcludeTargets URLs/Domains to exclude from scanning
 	ExcludeTargets goflags.StringSlice
+	// IgnoreResolvedIPExclusions limits user IP exclusions to literal IP targets.
+	IgnoreResolvedIPExclusions bool
 	// TargetsFilePath specifies the targets from a file to scan using templates.
 	TargetsFilePath string
 	// Resume the scan from the state stored in the resume config file
@@ -593,6 +595,7 @@ func (options *Options) Copy() *Options {
 		InteractshToken:                options.InteractshToken,
 		Targets:                        options.Targets,
 		ExcludeTargets:                 options.ExcludeTargets,
+		IgnoreResolvedIPExclusions:     options.IgnoreResolvedIPExclusions,
 		TargetsFilePath:                options.TargetsFilePath,
 		Resume:                         options.Resume,
 		Output:                         options.Output,

@@ -14,10 +14,7 @@ import (
 
 	"ManScan/pkg/protocols/http/httpcache"
 	"ManScan/pkg/types"
-	"ManScan/pkg/utils/expand"
 	"github.com/projectdiscovery/fastdialer/fastdialer"
-	"github.com/projectdiscovery/mapcidr/asn"
-	"github.com/projectdiscovery/networkpolicy"
 	mapsutil "github.com/projectdiscovery/utils/maps"
 )
 
@@ -63,7 +60,8 @@ func Init(options *types.Options) error {
 		// targets denylist).
 		existingDialers.Lock()
 		policyChanged := existingDialers.RestrictLocalNetworkAccess != options.RestrictLocalNetworkAccess ||
-			!slices.Equal(existingDialers.ExcludeTargets, options.ExcludeTargets)
+			!slices.Equal(existingDialers.ExcludeTargets, options.ExcludeTargets) ||
+			existingDialers.IgnoreResolvedIPExclusions != options.IgnoreResolvedIPExclusions
 		existingDialers.Unlock()
 		if policyChanged {
 			if existingDialers.Fastdialer != nil {
@@ -97,24 +95,11 @@ func initDialers(options *types.Options) error {
 		opts.DialerKeepAlive = options.DialerKeepAlive
 	}
 
-	var expandedDenyList []string
-	for _, excludeTarget := range options.ExcludeTargets {
-		switch {
-		case asn.IsASN(excludeTarget):
-			expandedDenyList = append(expandedDenyList, expand.ASN(excludeTarget)...)
-		default:
-			expandedDenyList = append(expandedDenyList, excludeTarget)
-		}
+	policy, err := NewHostPolicy(options.ExcludeTargets, options.IgnoreResolvedIPExclusions, options.RestrictLocalNetworkAccess)
+	if err != nil {
+		return errors.Wrap(err, "could not create network policy")
 	}
-
-	if options.RestrictLocalNetworkAccess {
-		expandedDenyList = append(expandedDenyList, networkpolicy.DefaultIPv4DenylistRanges...)
-		expandedDenyList = append(expandedDenyList, networkpolicy.DefaultIPv6DenylistRanges...)
-	}
-	npOptions := &networkpolicy.Options{
-		DenyList: expandedDenyList,
-	}
-	opts.WithNetworkPolicyOptions = npOptions
+	policy.ConfigureDialer(&opts)
 
 	switch {
 	case options.SourceIP != "" && options.Interface != "":
@@ -184,8 +169,6 @@ func initDialers(options *types.Options) error {
 		opts.BaseResolvers = options.InternalResolversList
 	}
 
-	opts.Deny = append(opts.Deny, expandedDenyList...)
-
 	opts.WithDialerHistory = true
 	opts.SNIName = options.SNI
 	// this instance is used in javascript protocol libraries and
@@ -198,15 +181,6 @@ func initDialers(options *types.Options) error {
 		return errors.Wrap(err, "could not create dialer")
 	}
 
-	// fail initialization if the network policy cannot be created rather than
-	// continuing with no denylist.
-	networkPolicy, err := networkpolicy.New(*npOptions)
-	if err != nil {
-		// close the already-created dialer to avoid leaking its resources.
-		dialer.Close()
-		return errors.Wrap(err, "could not create network policy")
-	}
-
 	// Per-host HTTP clients and transports are evicted after 90 seconds of
 	// inactivity (checked lazily every 30 seconds). Evicted transports get
 	// their idle connections closed immediately, so connections to
@@ -215,7 +189,9 @@ func initDialers(options *types.Options) error {
 
 	dialersInstance := &Dialers{
 		Fastdialer:                 dialer,
-		NetworkPolicy:              networkPolicy,
+		NetworkPolicy:              policy.Target,
+		ResolvedIPPolicy:           policy.Resolved,
+		IgnoreResolvedIPExclusions: options.IgnoreResolvedIPExclusions,
 		HTTPClientPool:             httpClientPool,
 		LocalFileAccessAllowed:     options.AllowLocalFileAccess,
 		RestrictLocalNetworkAccess: options.RestrictLocalNetworkAccess,

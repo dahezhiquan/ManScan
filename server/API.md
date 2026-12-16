@@ -1058,6 +1058,7 @@ curl "http://127.0.0.1:8686/api/v1/scans?page=1&page_size=10&keyword=demo&status
 | `targets`             | `string[]` | 否  | 目标列表，支持 IPv4/IPv6 CIDR 及 IPv4 末段范围（如 `192.0.2.161-190`），扫描前展开为所有 IP |
 | `inline_targets_list` | `string`   | 否  | 多行目标文本，每行一个目标，同样支持 CIDR 网段及 IPv4 末段范围 |
 | `exclude_targets`     | `string[]` | 否  | 排除目标               |
+| `block_resolved_ips` | `bool` | 否 | 禁止域名解析的 IP，默认 `false`。关闭时，域名解析得到的 IP 不参与任务 IP/CIDR/ASN 禁扫匹配；开启时拦截命中禁扫的解析 IP。直接输入的 IP、域名禁扫规则及独立内网访问限制不受关闭操作影响。 |
 | `tags`                | `string[]` | 否  | 模板标签过滤             |
 | `include_ids`         | `string[]` | 否  | 模板 ID 过滤           |
 | `severities`          | `string[]` | 否  | 严重级别过滤             |
@@ -1080,6 +1081,12 @@ curl "http://127.0.0.1:8686/api/v1/scans?page=1&page_size=10&keyword=demo&status
 | `project_path`        | `string`   | 否  | Project 缓存目录，对应 `--project-path`，为空时使用默认 `data/project` |
 | `headless`            | `bool`     | 否  | 是否启用 headless，对应 `--headless` |
 | `proxy`               | `string[]` | 否  | 代理列表               |
+
+`block_resolved_ips` 对创建任务、HTTP 预检、主动指纹和主扫描生效；例如禁扫 `192.0.2.10` 且 `app.example.test` 解析到该地址时，默认仍扫描域名，开启后过滤该解析地址。存在其他未禁扫地址时继续尝试；全部地址被禁扫时拒绝扫描。输入目标本身为 `192.0.2.10` 时，两种状态都禁止。
+
+该字段保存到任务配置，`GET /api/v1/scans/:id/config` 的 `data.config.block_resolved_ips` 返回保存值；重新扫描及暂停恢复保留它。旧任务升级后默认为 `false`，不继承此前隐含的解析 IP 禁扫行为。服务启动时仅新增该列，默认值为 `false`。字段不是布尔值时沿用 `40001` 参数错误；没有新增错误码。示例：`{"name":"示例扫描","targets":["app.example.test"],"exclude_targets":["192.0.2.10"],"block_resolved_ips":false}`。
+
+此开关不允许直接扫描禁扫 IP，也不改变端口发现阶段对 IP 目标的禁扫。它不会使不支持的协议、不可达服务或 DNS 故障自动恢复。
 
 至少需要提供 `targets` 或 `inline_targets_list` 之一。未开启端口扫描时沿用原目标数量规则；`port_scan.enabled=true` 时为限制网段展开和结果内存，单任务输入展开预算及去重后的 IP 数均不得超过 65536。
 
@@ -1361,6 +1368,7 @@ curl -X POST "http://127.0.0.1:8686/api/v1/scans/1/rescan"
       "targets": ["https://example.com"],
       "inline_targets_list": "https://example.com\n",
       "exclude_targets": [],
+      "block_resolved_ips": false,
       "tags": ["cve"],
       "include_ids": ["CVE-2026-0001"],
       "severities": ["high"],

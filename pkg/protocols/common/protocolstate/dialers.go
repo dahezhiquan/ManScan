@@ -17,6 +17,8 @@ type Dialers struct {
 	PerHostRateLimitPool       any // *httpclientpool.PerHostRateLimitPool
 	HTTPToHTTPSPortTracker     any // *httpclientpool.HTTPToHTTPSPortTracker
 	NetworkPolicy              *networkpolicy.NetworkPolicy
+	ResolvedIPPolicy           *networkpolicy.NetworkPolicy
+	IgnoreResolvedIPExclusions bool
 	LocalFileAccessAllowed     bool
 	RestrictLocalNetworkAccess bool
 	ExcludeTargets             []string

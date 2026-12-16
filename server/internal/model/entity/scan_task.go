@@ -14,6 +14,7 @@ type ScanTask struct {
 	Targets                       string     `gorm:"column:targets"`
 	InlineTargetsList             *string    `gorm:"column:inline_targets_list"`
 	ExcludeTargets                string     `gorm:"column:exclude_targets"`
+	BlockResolvedIPs              bool       `gorm:"column:block_resolved_ips;not null;default:false"`
 	ScanAllIPs                    bool       `gorm:"column:scan_all_ips"`
 	IPVersion                     string     `gorm:"column:ip_version"`
 	InputFileMode                 string     `gorm:"column:input_file_mode"`
