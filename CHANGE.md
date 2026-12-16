@@ -1,3 +1,12 @@
+## 2026-12-16 10:43 密码盘点入口复用扫描器 DNS 并区分解析失败与策略拒绝
+
+- 变动目录：`pkg/js/libs/cryptoinventory/`。
+- `cryptoinventory.go`：入口主机校验改为使用当前执行实例的 Fastdialer DNS 解析器与缓存，消除入口额外依赖系统 DNS、与实际连接解析路径不一致的问题。保留主机规则及解析后地址的网络策略检查，策略缺失时拒绝执行；检查成功后仍由原拨号器执行连接。分别返回 DNS 查询失败、无地址和网络策略拒绝，修正拒绝消息中多传格式参数导致的 `%!(EXTRA...)` 文本。
+- `cryptoinventory_test.go`：新增本地 DNS 与回环 TLS 集成测试，验证仅在扫描器自定义解析器中存在的虚构域名能够完成盘点；覆盖 IPv4/IPv6、DNS 错误与空结果、主机及地址拒绝、混合地址、缺失策略和错误链保留。
+- 目的与影响：减少重复系统 DNS 查询造成的误拒绝，使后续日志能够区分解析故障和真实策略拒绝。没有放开禁扫规则，没有改动全局 `IsHostAllowed` 或其他协议库，没有改变 TLS 枚举与模板输出。
+- 验证：`go test ./pkg/js/libs/cryptoinventory -count=1`、`go test -race ./pkg/js/libs/cryptoinventory -count=1`、`go test ./pkg/protocols/javascript -run '^TestCryptoInventoryTemplates$' -count=1` 通过；只使用保留域名和回环服务作为测试样本。完成两份修改代码的安全自查与上报，无确认安全风险。
+- 生效方式：重新编译并替换扫描程序。历史未命中原因不能仅凭当前复测倒推，此修复不承诺恢复所有历史未命中目标。
+
 ## 2026-12-15 密码盘点补充版本关联、证书签名、有效期与证书链
 
 - `pkg/cryptoinventory/certificate.go`：新增共享证书元数据 `CertificateMetadata`，读取证书自身的签名算法及有效期，不从主体公钥类型推断签名算法。已识别签名输出包含散列/填充信息的名称（例如 `SHA256-RSAPSS`），未识别签名保留 OID；有效期使用 UTC RFC3339 字符串 `not_before`、`not_after`。`is_ca` 取自解析后的 Basic Constraints，无法解析时省略。
