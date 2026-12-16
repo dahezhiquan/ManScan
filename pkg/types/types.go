@@ -192,7 +192,7 @@ type Options struct {
 	DisableClustering bool
 	// UseInstalledChrome skips chrome install and use local instance
 	UseInstalledChrome bool
-	// SystemResolvers enables override of nuclei's DNS client opting to use system resolver stack.
+	// SystemResolvers is retained for compatibility; system DNS fallback is always enabled.
 	SystemResolvers bool
 	// ShowActions displays a list of all headless actions
 	ShowActions bool

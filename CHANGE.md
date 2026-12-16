@@ -1,3 +1,12 @@
+## 2026-12-16 11:04 扫描器 DNS 无结果时回退系统解析
+
+- 变动目录：`pkg/protocols/common/protocolstate/`、`pkg/types/`、`cmd/nuclei/`。
+- `pkg/protocols/common/protocolstate/state.go`：默认启用 Fastdialer 的系统解析回退；扫描器 DNS 查询失败或没有 A/AAAA 地址时使用操作系统解析，结果复用既有缓存及连接网络策略。
+- `pkg/protocols/common/protocolstate/dns_fallback_test.go`：以两个本地 DNS 服务模拟扫描器 DNS 和系统解析，覆盖主 DNS 成功、错误、空结果、双重失败、缓存、实际拨号和回退地址的禁扫策略。
+- `cmd/nuclei/main.go`、`pkg/types/types.go`：保留原 `-system-resolvers` / `-sr` 参数兼容性，并更新说明，提示回退默认启用。
+- 影响与边界：依赖实现对以点结尾的绝对域名直接查询，未触发系统回退；解析已成功但地址不符合预期时也不会回退。系统解析由操作系统执行，不使用扫描器 DNS 的代理、超时或自定义解析器配置；扫描器 DNS 重试后才回退，可能增加失败目标的等待时间。网络策略仍检查实际连接地址。变更不能保证解决所有历史未命中。
+- 验证：`go test ./pkg/protocols/common/protocolstate -run '^TestScannerDNSFallback$' -count=1`、同一用例的 `-race` 测试及 `go test ./pkg/js/libs/cryptoinventory -count=1` 通过；`go test ./cmd/nuclei -run '^$'` 编译检查通过。完成修改代码的逐文件安全扫描并上报，无确认安全风险。重新编译并替换扫描程序后生效。
+
 ## 2026-12-16 10:43 密码盘点入口复用扫描器 DNS 并区分解析失败与策略拒绝
 
 - 变动目录：`pkg/js/libs/cryptoinventory/`。
