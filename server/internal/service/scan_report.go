@@ -206,7 +206,7 @@ func reportSeverityLabel(s string) string {
 }
 
 func reportStatus(s string) string {
-	if label := (map[string]string{"unreviewed": "未审核", "confirmed": "已确认", "ticketed": "已提单", "recurred": "复发", "ignored": "已忽略"})[strings.ToLower(strings.TrimSpace(s))]; label != "" {
+	if label := (map[string]string{"unreviewed": "未审核", "confirmed": "已确认", "ticketed": "已提单", "recurred": "复发", "ignored": "已忽略", "risk_ignored": "有风险暂时忽略"})[strings.ToLower(strings.TrimSpace(s))]; label != "" {
 		return label
 	}
 	return reportValue(s)

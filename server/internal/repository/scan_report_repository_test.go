@@ -23,7 +23,7 @@ func TestScanReportFindingsFilterTaskStatusAndDoNotMultiply(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	statuses := []string{"confirmed", "fixed", "false_positive", " FIXED ", "False_Positive", "ignored", "recurred", "unreviewed", "ticketed", ""}
+	statuses := []string{"confirmed", "fixed", "false_positive", " FIXED ", "False_Positive", "ignored", "recurred", "unreviewed", "ticketed", "risk_ignored", ""}
 	for i, status := range statuses {
 		v := testVulnerability(fmt.Sprintf("template-%d", i), "high", endpoint, time.Now())
 		v.Status, v.AssetHost = status, &host
@@ -42,8 +42,8 @@ func TestScanReportFindingsFilterTaskStatusAndDoNotMultiply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(items) != 6 {
-		t.Fatalf("got %d findings, want 6", len(items))
+	if len(items) != 7 {
+		t.Fatalf("got %d findings, want 7", len(items))
 	}
 	for _, item := range items {
 		if item.LatestScanTaskID != "1" || item.AssetTitle != title || item.AssetOS != osType {
@@ -56,14 +56,14 @@ func TestScanReportFindingsFilterTaskStatusAndDoNotMultiply(t *testing.T) {
 		t.Fatal(err)
 	}
 	items, err = NewScanTaskRepository(db).ListReportFindings(context.Background(), 1)
-	if err != nil || len(items) != 7 {
+	if err != nil || len(items) != 8 {
 		t.Fatalf("got %d findings, err %v", len(items), err)
 	}
 	if err := db.Model(v).Update("latest_scan_task_id", "2").Error; err != nil {
 		t.Fatal(err)
 	}
 	items, err = NewScanTaskRepository(db).ListReportFindings(context.Background(), 1)
-	if err != nil || len(items) != 6 {
+	if err != nil || len(items) != 7 {
 		t.Fatalf("later scan must remove finding from old task: count %d, err %v", len(items), err)
 	}
 	ctx, cancel := context.WithCancel(context.Background())

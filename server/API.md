@@ -32,8 +32,8 @@ Authorization: Bearer <access_token>
 
 统计口径说明：
 
-- 主页“漏洞处理状态”（`vulnerability_status`）统计全部状态，包含 `fixed`（已修复）、`false_positive`（误报）及 `ignored`（忽略），总数也包含这些状态。
-- 其他漏洞数量与资产风险统计继续排除 `fixed`、`false_positive`，状态比较不区分大小写；`ignored` 仍参与统计。适用于资产风险分布、主机漏洞排行，以及域名/主机资产列表、详情、筛选与导出；主页待处理漏洞仍仅统计 `unreviewed`（未审核）。
+- 主页“漏洞处理状态”（`vulnerability_status`）统计全部状态，包含 `fixed`（已修复）、`false_positive`（误报）、`ignored`（忽略）及 `risk_ignored`（有风险暂时忽略），总数也包含这些状态。
+- 其他漏洞数量与资产风险统计继续排除 `fixed`、`false_positive`，状态比较不区分大小写；`ignored`、`risk_ignored` 仍参与统计。适用于资产风险分布、主机漏洞排行，以及域名/主机资产列表、详情、筛选与导出；主页待处理漏洞仍仅统计 `unreviewed`（未审核）。
 
 - 扫描任务响应中的 `tech_count` 表示指纹命中数量，即命中结果中 `info.tags` 包含 `tech`、`detect` 或 `favicon` 任一标签的数量，不再根据模板名称或结果名称是否包含“指纹识别”判断。
 
@@ -53,14 +53,15 @@ Authorization: Bearer <access_token>
   "message": "success",
   "data": {
     "vulnerability_status": {
-      "total": 97,
+      "total": 103,
       "unreviewed": 40,
       "confirmed": 20,
       "ticketed": 10,
       "fixed": 12,
       "recurred": 3,
       "false_positive": 7,
-      "ignored": 5
+      "ignored": 5,
+      "risk_ignored": 6
     },
     "pending_vulnerabilities": {
       "total": 40,
@@ -74,7 +75,7 @@ Authorization: Bearer <access_token>
 }
 ```
 
-- 字段说明：所有数量均为整数；`vulnerability_status` 从 `manscan_vulnerabilities` 统计全部漏洞记录，不按处理状态排除，状态比较不区分大小写。`total` 包含已修复、误报和忽略；七个状态字段分别返回未审核、已确认、已发单、已修复、复发、误报和忽略的实际数量，无对应记录时返回 `0`。此全量口径仅用于漏洞处理状态，不改变资产风险、主机漏洞排行及资产漏洞数量的排除规则。
+- 字段说明：所有数量均为整数；`vulnerability_status` 从 `manscan_vulnerabilities` 统计全部漏洞记录，不按处理状态排除，状态比较不区分大小写。`total` 包含已修复、误报、忽略和有风险暂时忽略；八个状态字段分别返回未审核、已确认、已发单、已修复、复发、误报、忽略和有风险暂时忽略的实际数量，无对应记录时返回 `0`。此全量口径仅用于漏洞处理状态，不改变资产风险、主机漏洞排行及资产漏洞数量的排除规则。
 - 待处理口径：仅统计 `status=unreviewed` 的漏洞，`total` 与 `vulnerability_status.unreviewed` 相等，等级字段依次表示严重、高危、中危、低危。`info`、`unknown` 等等级计入 `total`，不计入这四个等级字段，因此四项之和可能小于 `total`。
 - 高危开放端口口径：`manscan_asset_host_port` 中同时满足 `is_alive=1` 和 `is_high_risk_port=1` 的记录，按 `ip_address` 与 `port_number` 去重后计数；不同主机的相同端口数字分别计数。
 - 错误码：`40101` / HTTP 401 表示未登录或令牌无效；`50301` / HTTP 503 表示查询失败或超时，`data=null`，可稍后重试。
@@ -104,7 +105,7 @@ curl -H 'Authorization: Bearer <access_token>' \
 
 - 字段说明：`hosts` 表示 `manscan_asset_host` 中的资产数量，`domains` 表示 `manscan_asset_domain` 中的资产数量，均包含当前不存活的资产。每个资产只归入一个等级。
 - 关联口径：主机按 `manscan_vulnerabilities.asset_host = manscan_asset_host.ip_address` 关联；域名按 `manscan_vulnerabilities.asset_endpoint = manscan_asset_domain.domain` 关联，保留资产端点中的端口，不做域名截断。未登记到对应资产表的漏洞不会增加资产数量。
-- 风险口径：仅排除 `fixed`、`false_positive` 状态，`ignored` 参与统计，以剩余漏洞的最高等级按 `critical > high > medium > low` 分类，与资产列表、详情和导出口径一致。
+- 风险口径：仅排除 `fixed`、`false_positive` 状态，`ignored`、`risk_ignored` 参与统计，以剩余漏洞的最高等级按 `critical > high > medium > low` 分类，与资产列表、详情和导出口径一致。
 - 无风险口径：`no_risk` 表示不存在有效漏洞的资产（包括仅关联已修复、误报漏洞的资产）。额外返回 `unknown`：有有效漏洞但其等级全部为 `info`、`unknown` 或其他未识别值的资产，避免错误归为无风险。六项之和等于对应资产表的记录总数。
 - 错误码：`40101` / HTTP 401 表示未登录或令牌无效；`50301` / HTTP 503 表示任一聚合查询失败或超时，`data=null`，不返回部分结果。
 - 使用示例：
@@ -138,7 +139,7 @@ curl -H 'Authorization: Bearer <access_token>' \
 ```
 
 - 字段说明：`top_vulnerabilities` 表示主机 IP 与漏洞数量，`top_ports` 表示主机 IP 与存活端口数字数量。只返回存在对应记录且登记在 `manscan_asset_host` 中的主机，不补零，不要求主机本身 `is_alive=1`。
-- 漏洞数量口径：按 `asset_host` 关联 IP，仅排除 `fixed`、`false_positive` 后统计漏洞记录，包含 `ignored`，与主机资产列表口径一致；不会将仅有域名端点、没有主机 IP 关联的漏洞猜测分配给主机。
+- 漏洞数量口径：按 `asset_host` 关联 IP，仅排除 `fixed`、`false_positive` 后统计漏洞记录，包含 `ignored`、`risk_ignored`，与主机资产列表口径一致；不会将仅有域名端点、没有主机 IP 关联的漏洞猜测分配给主机。
 - 端口数量口径：按 `ip_address` 关联 IP，仅统计 `is_alive=1` 的记录；同一主机的相同 `port_number` 只计 1 个，不区分协议和服务名，与主机资产列表的 `port_count` 口径一致。
 - 排序：数量降序；数量相同按 IP 字符串升序。少于 10 项时返回实际条数，无数据返回 `[]`。
 - 错误码：`40101` / HTTP 401 表示未登录或令牌无效；`50301` / HTTP 503 表示任一查询失败或超时，`data=null`。
@@ -1978,7 +1979,7 @@ curl --fail -X DELETE -H "Authorization: Bearer $TOKEN" \
   - 列表默认按严重级别从高到低排序：`critical`、`high`、`medium`、`low`、`info`、`unknown`；同级别按 `last_found_at DESC, id DESC` 排序。
   - `keyword` 匹配逻辑为 `vulnerability_name OR template_id` 模糊匹配，该 OR 条件与其他筛选条件整体做 AND 组合。
   - `severity`、`status`、`protocol` 为精确匹配；协议值按模板顶层执行块白名单归一化，例如 `network` 会按 `tcp` 处理。
-  - 漏洞状态包括：`unreviewed` 未审核、`confirmed` 已确认、`ticketed` 已发单、`fixed` 已修复、`recurred` 复发、`false_positive` 误报、`ignored` 忽略。同一漏洞指纹的已修复漏洞再次命中时自动变为复发并清空 `fixed_at`；其他状态保持不变。
+  - 漏洞状态包括：`unreviewed` 未审核、`confirmed` 已确认、`ticketed` 已发单、`fixed` 已修复、`recurred` 复发、`false_positive` 误报、`ignored` 忽略、`risk_ignored` 有风险暂时忽略。同一漏洞指纹的已修复漏洞再次命中时自动变为复发并清空 `fixed_at`；其他状态保持不变。
   - `asset_endpoint`、`template_id`、`vulnerability_name`、`latest_scan_task_name` 为大小写不敏感的模糊匹配。同一参数的多个值按 OR 匹配，不同参数按 AND 组合。
   - 资产筛选仅匹配 `asset_endpoint` 字段，不匹配解析得到的 `asset_host` 或完整路径 `asset_path`；例如 `app.example.test:443` 只匹配包含该端点的记录，输入 `app.example.test` 可匹配该域名的不同端口。原 `asset_host` 查询参数已移除，不再参与筛选；响应中的 `asset_host` 字段保留。
   - `tag` 和 `tags` 含义一致；`severity` 和 `level` 含义一致，前端任选一种命名即可。
@@ -2000,7 +2001,7 @@ curl "http://127.0.0.1:8686/api/v1/vulnerabilities?page=1&page_size=20&keyword=s
   - 筛选区提供 `asset_endpoint`、`status`、`tags`、`severity`、`latest_scan_task_name`、`protocol`。扫描任务名称选项来自 `/api/v1/scans/options/names`，多选值用重复 query 参数或逗号分隔传给后端。
   - 资产筛选框文案改为“资产 Endpoint”。前端 `src/pages/VulnerabilitiesPage.vue` 中的提示文案、筛选状态和请求映射需同步调整；`src/api/vulnerabilities.js` 中列表及导出共用的查询参数由 `asset_host` 改为 `asset_endpoint`。
   - 翻页、修改每页数量、修改筛选条件时重新请求列表；筛选条件变化后将 `page` 重置为 `1`。
-  - 严重级别建议按 `critical`、`high`、`medium`、`low`、`info`、`unknown` 做固定选项；状态建议按 `unreviewed`、`confirmed`、`ticketed`、`fixed`、`recurred`、`false_positive`、`ignored` 做固定选项。
+  - 严重级别建议按 `critical`、`high`、`medium`、`low`、`info`、`unknown` 做固定选项；状态建议按 `unreviewed`、`confirmed`、`ticketed`、`fixed`、`recurred`、`false_positive`、`ignored`、`risk_ignored` 做固定选项。
 
 ### 按资产查询漏洞列表
 
@@ -2045,7 +2046,7 @@ curl "http://127.0.0.1:8686/api/v1/vulnerabilities?page=1&page_size=20&keyword=s
   }
 }
 ```
-- 排序：在分页前先按严重级别 `critical`、`high`、`medium`、`low`、`info`、`unknown` 排序，其他等级排最后；同级按状态 `confirmed`（已确认）、`ticketed`（已发单）、`recurred`（复发）、`fixed`（已修复）、`unreviewed`（未审核）、`ignored`（忽略）、空值或其他未知状态排序；等级和状态相同时按 `last_found_at DESC, id DESC` 排序。等级和状态比较均不区分大小写。
+- 排序：在分页前先按严重级别 `critical`、`high`、`medium`、`low`、`info`、`unknown` 排序，其他等级排最后；同级按状态 `confirmed`（已确认）、`ticketed`（已发单）、`recurred`（复发）、`fixed`（已修复）、`unreviewed`（未审核）、`ignored`（忽略）、`risk_ignored`（有风险暂时忽略）、空值或其他未知状态排序；等级和状态相同时按 `last_found_at DESC, id DESC` 排序。等级和状态比较均不区分大小写。
 - 错误码说明：
   - `40001`：资产参数缺失、同时提供两种资产参数、Endpoint 不完整、IP 非法或分页参数非法
   - `40101`：未登录或登录状态无效
@@ -2095,7 +2096,7 @@ curl -o vulnerabilities.xlsx "http://127.0.0.1:8686/api/v1/vulnerabilities/expor
 | 参数 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `id` | `int64` | 是 | 漏洞 ID，路径参数，必须为大于 `0` 的整数 |
-| `status` | `string` | 是 | 请求体字段，漏洞状态，只允许 `unreviewed`、`confirmed`、`ticketed`、`fixed`、`recurred`、`false_positive`、`ignored` |
+| `status` | `string` | 是 | 请求体字段，漏洞状态，只允许 `unreviewed`、`confirmed`、`ticketed`、`fixed`、`recurred`、`false_positive`、`ignored`、`risk_ignored` |
 
 - 请求体示例：
 
@@ -2123,8 +2124,9 @@ curl -o vulnerabilities.xlsx "http://127.0.0.1:8686/api/v1/vulnerabilities/expor
   - 该接口只更新单个漏洞；如需批量更新，请使用 `PATCH /api/v1/vulnerabilities/status`。
   - 当 `status=fixed` 时，后端会将 `fixed_at` 更新为当前服务器时间。
   - 当 `status` 为其他任一允许状态时，后端会清空 `fixed_at`。
+  - `risk_ignored` 表示风险仍存在、暂缓处理，与原 `ignored` 独立。仍计入资产风险、漏洞数量及扫描报告，再次扫描命中时保持该状态；没有自动到期或自动恢复逻辑，可通过同一接口手动切换状态。前后端需同步更新，无需数据库迁移。
   - 状态值会去除首尾空格并转为小写后保存。
-  - 漏洞状态含义：`unreviewed` 未审核、`confirmed` 已确认、`ticketed` 已发单、`fixed` 已修复、`recurred` 复发、`false_positive` 误报、`ignored` 忽略。
+  - 漏洞状态含义：`unreviewed` 未审核、`confirmed` 已确认、`ticketed` 已发单、`fixed` 已修复、`recurred` 复发、`false_positive` 误报、`ignored` 忽略、`risk_ignored` 有风险暂时忽略。
 
 - 错误码说明：
   - `40001`：漏洞 ID 非法、请求体非法，或 `status` 不在允许范围内
@@ -2139,6 +2141,8 @@ curl -X PATCH "http://127.0.0.1:8686/api/v1/vulnerabilities/1/status" \
   -d '{"status":"fixed"}'
 ```
 
+- 暂时忽略风险示例：`PATCH /api/v1/vulnerabilities/1/status`，请求体 `{"status":"risk_ignored"}`；成功响应的 `data` 为 `{"id":1,"status":"risk_ignored","fixed_at":null}`。批量使用下述接口，传入 `{"ids":[1,2],"status":"risk_ignored"}`。
+
 ## 20. 批量更新漏洞状态
 
 - 请求方法和路径：`PATCH /api/v1/vulnerabilities/status`
@@ -2150,7 +2154,7 @@ curl -X PATCH "http://127.0.0.1:8686/api/v1/vulnerabilities/1/status" \
 | 字段 | 类型 | 必填 | 说明 |
 | --- | --- | --- | --- |
 | `ids` | `int64[]` | 是 | 漏洞 ID 列表，必须是 `1-1000` 个大于 `0` 的整数；重复 ID 会自动去重 |
-| `status` | `string` | 是 | 漏洞状态，只允许 `unreviewed`、`confirmed`、`ticketed`、`fixed`、`recurred`、`false_positive`、`ignored` |
+| `status` | `string` | 是 | 漏洞状态，只允许 `unreviewed`、`confirmed`、`ticketed`、`fixed`、`recurred`、`false_positive`、`ignored`、`risk_ignored` |
 
 - 请求体示例：
 
@@ -2744,7 +2748,7 @@ curl -X DELETE "http://127.0.0.1:8686/api/v1/asset-config-centers/1" \
   - `first_alive_at` 记录首次探测存活的同步时间，已有值不覆盖；`last_alive_at` 记录最近一次探测存活的扫描前同步时间。探测不存活时保留两个时间字段的原值。
   - `request`、`response` 分别表示该域名资产最近一次探测保存的请求与响应原文；没有记录时返回空字符串。
   - `has_form`、`has_upload`、`has_admin`、`has_uc_login`、`has_baidu_login` 为可空布尔值；数据库值为 `NULL` 时接口返回 `null`，`false` 表示已确认不存在。
-  - `vulnerability_count` 表示漏洞表中 `asset_endpoint` 等于当前域名资产 `domain` 且状态不是 `fixed`（已修复）、`false_positive`（误报）的记录数量；`ignored`（忽略）仍计入。
+  - `vulnerability_count` 表示漏洞表中 `asset_endpoint` 等于当前域名资产 `domain` 且状态不是 `fixed`（已修复）、`false_positive`（误报）的记录数量；`ignored`（忽略）、`risk_ignored`（有风险暂时忽略）仍计入。
   - `critical_count`、`high_count`、`medium_count`、`low_count` 表示上述关联漏洞中各严重等级的数量，按漏洞表 `severity` 字段统计。漏洞数量、各级数量和风险等级均使用同一状态过滤口径，状态匹配不区分大小写。
   - `risk_level` 表示当前资产的最高风险等级，按 `critical > high > medium > low` 取值；存在漏洞但没有可识别等级时返回 `unknown`，没有漏洞时返回 `info`。
   - `component_count` 表示域名组件表中 `domain` 等于当前域名资产 `domain` 且 `is_alive = true` 的组件数量。
@@ -2856,7 +2860,7 @@ curl -H "Authorization: Bearer YOUR_ACCESS_TOKEN" -o domain-assets.xlsx "http://
   - product 优先读取扫描结果 `info.metadata.product`；该字段缺失或为空字符串时，使用模板详情中解析自 `metadata.product` 的 Product。非字符串、多值或无法匹配的 product 不用于多组件版本归属。更新服务后需再次扫描才能补充版本，历史空版本不会自动回填。
   - SSH 指纹的 `service_assets[].app_version` 包含软件名称和版本，例如 `OpenSSH 7.4`、`WeOnlyDo 2.4.3`。
   - `title_histories` 来自 `manscan_asset_domain_title_history`，按当前域名精确匹配 `domain` 字段。
-  - `vulnerability_count` 表示漏洞表中 `asset_endpoint` 等于当前域名资产 `domain` 的记录数量，但不统计 `status` 为 `fixed`（已修复）、`false_positive`（误报）的漏洞；`ignored`（忽略）仍计入，与列表口径一致。
+  - `vulnerability_count` 表示漏洞表中 `asset_endpoint` 等于当前域名资产 `domain` 的记录数量，但不统计 `status` 为 `fixed`（已修复）、`false_positive`（误报）的漏洞；`ignored`（忽略）、`risk_ignored`（有风险暂时忽略）仍计入，与列表口径一致。
   - `risk_level` 表示过滤上述状态后的最高风险等级，按 `critical > high > medium > low` 取值；存在漏洞但没有可识别等级时返回 `unknown`，没有漏洞时返回 `info`。
   - 组件数组默认按 `is_alive`、`last_found_at` 和 ID 倒序排序；标题历史数组默认按 `is_alive`、`latest_title_alive_at` 和 ID 倒序排序。
   - 主表中的可空字符串字段没有记录时返回空字符串；可空时间和状态码没有记录时返回 `null`。
@@ -2979,7 +2983,7 @@ curl -X PATCH "http://127.0.0.1:8686/api/v1/domain-assets/manual-note" \
 ```
 
 - 说明：
-  - `vulnerability_count` 表示漏洞表中 `asset_host` 等于当前主机 `ip_address` 且状态不是 `fixed`（已修复）、`false_positive`（误报）的记录数量；`ignored`（忽略）仍计入。
+  - `vulnerability_count` 表示漏洞表中 `asset_host` 等于当前主机 `ip_address` 且状态不是 `fixed`（已修复）、`false_positive`（误报）的记录数量；`ignored`（忽略）、`risk_ignored`（有风险暂时忽略）仍计入。
   - `critical_count`、`high_count`、`medium_count`、`low_count` 表示上述关联漏洞中各严重等级的数量，按漏洞表 `severity` 字段统计。漏洞数量、各级数量和风险等级均使用同一状态过滤口径，状态匹配不区分大小写。
   - `risk_level` 表示当前资产的最高风险等级，计算方式暂时与域名资产一致：按 `critical > high > medium > low` 取值；存在漏洞但没有可识别等级时返回 `unknown`，没有漏洞时返回 `info`。
   - `port_count` 表示主机端口表中 `ip_address` 等于当前主机 `ip_address` 且 `is_alive = true` 的不同 `port_number` 数量；同一端口数字的多个协议或服务名只计 1 个。
@@ -3081,7 +3085,7 @@ curl -H "Authorization: Bearer YOUR_ACCESS_TOKEN" -o host-assets.xlsx "http://12
   - 指纹版本优先采用 `组件名:版本` 的显式归属，不会被后续的纯版本覆盖。只有一个组件时，合法的纯版本或 `version:版本` 按原有规则写入该组件；多个组件时，优先读取扫描结果 `info.metadata.product`，该字段缺失或为空字符串时使用模板详情中解析自 `metadata.product` 的 Product。product 必须为单一字符串，去除首尾空白并忽略大小写后与已有组件精确匹配，才能将合法的纯版本、通用版本字段或可规范化的版本横幅定向写入该组件；不推断别名、不新增组件、不复制版本给其他标签。同一结果包含多个不同的待归属版本时不通过 product 推断。提取器名称 `version` 不代表产品归属。
   - 例如命中 `apache`、`zookeeper` 两个组件，`metadata.product: zookeeper` 且提取结果为 `3.6.0` 时，仅 `zookeeper` 的 `app_version` 为 `3.6.0`。新建记录没有可归属版本时数据库保存 `NULL`、接口返回空字符串；再次扫描未取得版本时不覆盖原有已知版本。更新服务后需再次扫描才能补充版本，历史空版本不会自动回填。
   - `ports[].is_high_risk_port` 为可空布尔值；数据库值为 `NULL` 时接口返回 `null`，`false` 表示已确认非高危端口。
-  - `vulnerability_count` 表示漏洞表中 `asset_host` 等于当前主机 `ip_address` 的记录数量，但不统计 `status` 为 `fixed`（已修复）、`false_positive`（误报）的漏洞；`ignored`（忽略）仍计入，与列表口径一致。
+  - `vulnerability_count` 表示漏洞表中 `asset_host` 等于当前主机 `ip_address` 的记录数量，但不统计 `status` 为 `fixed`（已修复）、`false_positive`（误报）的漏洞；`ignored`（忽略）、`risk_ignored`（有风险暂时忽略）仍计入，与列表口径一致。
   - `risk_level` 表示过滤上述状态后的最高风险等级，按 `critical > high > medium > low` 取值；存在漏洞但没有可识别等级时返回 `unknown`，没有漏洞时返回 `info`。
   - 端口数组默认按 `is_alive` 倒序、`port_number` 升序和 ID 升序排序。
   - 主表和端口表中的可空字符串字段没有记录时返回空字符串；可空时间没有记录时返回 `null`。

@@ -75,6 +75,8 @@ func (dashboard *dashboardService) GetOverview(ctx context.Context) (*dto.Dashbo
 			result.VulnerabilityStatus.FalsePositive += count.Count
 		case vulnerabilityStatusIgnored:
 			result.VulnerabilityStatus.Ignored += count.Count
+		case vulnerabilityStatusRiskIgnored:
+			result.VulnerabilityStatus.RiskIgnored += count.Count
 		}
 	}
 	return result, nil

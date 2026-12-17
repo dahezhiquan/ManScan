@@ -10,6 +10,7 @@ type DashboardVulnerabilityStatusCounts struct {
 	Recurred      int64 `json:"recurred"`
 	FalsePositive int64 `json:"false_positive"`
 	Ignored       int64 `json:"ignored"`
+	RiskIgnored   int64 `json:"risk_ignored"`
 }
 
 // DashboardPendingVulnerabilityCounts 表示未审核漏洞的等级分布。

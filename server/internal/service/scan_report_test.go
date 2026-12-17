@@ -44,7 +44,7 @@ func TestScanReportAggregatesCurrentFindings(t *testing.T) {
 	endpoint, path := "app.example.test:443", "https://app.example.test/a"
 	now := time.Date(2026, 12, 14, 1, 2, 3, 0, time.UTC)
 	rows := []repository.ScanReportFinding{
-		{Vulnerability: entity.Vulnerability{ID: 1, TemplateID: "template-1", VulnerabilityName: "示例漏洞", Severity: "high", AssetEndpoint: &endpoint, AssetPath: &path}, AssetOS: "ExampleOS"},
+		{Vulnerability: entity.Vulnerability{ID: 1, Status: "risk_ignored", TemplateID: "template-1", VulnerabilityName: "示例漏洞", Severity: "high", AssetEndpoint: &endpoint, AssetPath: &path}, AssetOS: "ExampleOS"},
 		{Vulnerability: entity.Vulnerability{ID: 2, TemplateID: "template-1", VulnerabilityName: "示例漏洞", Severity: "high", AssetEndpoint: &endpoint, AssetPath: &path}, AssetOS: "ExampleOS"},
 		{Vulnerability: entity.Vulnerability{ID: 3, TemplateID: "template-2", VulnerabilityName: "未知风险", Severity: "custom"}},
 	}
@@ -57,6 +57,9 @@ func TestScanReportAggregatesCurrentFindings(t *testing.T) {
 	}
 	if r.Duration != "00:01:00" || r.StartedAt != "2026-12-14 09:02:03" || r.Risk != "高风险" {
 		t.Fatalf("incorrect metadata: %+v", r)
+	}
+	if r.Vulnerabilities[0].Status != "有风险暂时忽略" {
+		t.Fatalf("incorrect risk ignored label: %+v", r.Vulnerabilities[0])
 	}
 	if r.Assets[0].URLCount != 1 {
 		t.Fatalf("URL deduplication: %+v", r.Assets)
