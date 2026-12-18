@@ -2,12 +2,15 @@ package repository
 
 import (
 	"context"
+	"math"
+	"strconv"
 	"strings"
 	"time"
 
 	"ManScan/server/internal/model/dto"
 	"ManScan/server/internal/model/entity"
 
+	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 )
@@ -212,55 +215,141 @@ func (r *assetDomainRepository) MarkServiceAssetsInactive(ctx context.Context, o
 	return markStaleAssetDomainServiceAssets(ctx, r.db, uniqueAssetDomainServiceAssetObservations(observations), checkedDomains, observedAt)
 }
 
+// List 只在筛选依赖关联统计时才在分页前计算相应统计。
 func (r *assetDomainRepository) List(ctx context.Context, query dto.ListAssetDomainsQuery) (*dto.PageResult[AssetDomainListRecord], error) {
-	page := query.Page
-	if page <= 0 {
-		page = 1
+	if query.Page <= 0 {
+		query.Page = 1
 	}
-	pageSize := query.PageSize
-	if pageSize <= 0 {
-		pageSize = 10
+	if query.PageSize <= 0 {
+		query.PageSize = 10
 	}
 
-	baseQuery := r.applyListFilters(r.withAssetDomainListStats(r.db.WithContext(ctx).Table("manscan_asset_domain AS a")), query)
+	result := &dto.PageResult[AssetDomainListRecord]{
+		Page: query.Page, PageSize: query.PageSize,
+		Items: make([]AssetDomainListRecord, 0),
+	}
+	filterByVulnerabilities := len(query.RiskLevels) > 0 || query.HasVulnerability != nil
+	filterByStats := filterByVulnerabilities || query.HasComponent != nil
+	if filterByStats && query.Page-1 <= math.MaxInt/query.PageSize && supportsDomainWindowCount(r.db.Dialector) {
+		if err := r.listDomainStatsPage(ctx, query, result); err != nil {
+			return nil, err
+		}
+		// 越界页没有记录可携带总数，仍需单独查询，供前端回退到最后一页。
+		if len(result.Items) != 0 || query.Page == 1 {
+			return result, nil
+		}
+	}
+
+	base := r.db.WithContext(ctx).Table("manscan_asset_domain AS a")
+	if filterByVulnerabilities {
+		base = r.joinDomainVulnerabilities(ctx, base, nil)
+	}
+	if query.HasComponent != nil {
+		base = r.joinDomainComponents(ctx, base, nil)
+	}
 	var total int64
-	if err := baseQuery.Count(&total).Error; err != nil {
+	if err := r.applyListFilters(base, query).Count(&total).Error; err != nil {
 		return nil, err
 	}
-
-	items := make([]AssetDomainListRecord, 0)
-	if err := r.assetDomainListItemsQuery(ctx, query).
-		Offset((page - 1) * pageSize).
-		Limit(pageSize).
-		Find(&items).Error; err != nil {
-		return nil, err
-	}
-
-	totalPages := 0
+	result.Total = int(total)
 	if total > 0 {
-		totalPages = int((total + int64(pageSize) - 1) / int64(pageSize))
+		result.TotalPages = 1 + (result.Total-1)/query.PageSize
+	}
+	if query.Page > result.TotalPages {
+		return result, nil
 	}
 
-	return &dto.PageResult[AssetDomainListRecord]{
-		Page:       page,
-		PageSize:   pageSize,
-		Total:      int(total),
-		TotalPages: totalPages,
-		Items:      items,
-	}, nil
+	offset := (query.Page - 1) * query.PageSize
+	if filterByStats {
+		if err := r.assetDomainListItemsQuery(ctx, query).Offset(offset).Limit(query.PageSize).Find(&result.Items).Error; err != nil {
+			return nil, err
+		}
+	} else if err := r.listDomainPage(ctx, query, offset, result); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
+// 只在已知支持窗口函数的数据库上使用，未识别版本沿用独立计数。
+func supportsDomainWindowCount(dialect gorm.Dialector) bool {
+	if dialect.Name() == "sqlite" {
+		return true
+	}
+	driver, ok := dialect.(*mysql.Dialector)
+	if !ok || strings.Contains(driver.ServerVersion, "MariaDB") {
+		return false
+	}
+	major, _, _ := strings.Cut(driver.ServerVersion, ".")
+	version, err := strconv.Atoi(major)
+	return err == nil && version >= 8
+}
+
+// listDomainStatsPage 在筛选后、分页前获取总数，窗口排序时只携带主键与统计列。
+func (r *assetDomainRepository) listDomainStatsPage(ctx context.Context, query dto.ListAssetDomainsQuery, result *dto.PageResult[AssetDomainListRecord]) error {
+	matches := r.assetDomainListItemsQuery(ctx, query).
+		Select("a.id AS asset_id, COUNT(*) OVER () AS matched_total, " + assetDomainStatsColumns).
+		Offset((query.Page - 1) * query.PageSize).Limit(query.PageSize)
+	var rows []struct {
+		AssetDomainListRecord `gorm:"embedded"`
+		MatchedTotal          int
+	}
+	if err := r.db.WithContext(ctx).Table("manscan_asset_domain AS a").
+		Select("a.*, p.*").Joins("JOIN (?) AS p ON p.asset_id = a.id", matches).
+		Order(assetDomainListOrder).Find(&rows).Error; err != nil {
+		return err
+	}
+	if len(rows) > 0 {
+		result.Total = rows[0].MatchedTotal
+		result.TotalPages = 1 + (result.Total-1)/query.PageSize
+		result.Items = make([]AssetDomainListRecord, len(rows))
+		for i := range rows {
+			result.Items[i] = rows[i].AssetDomainListRecord
+		}
+	}
+	return nil
+}
+
+func (r *assetDomainRepository) listDomainPage(ctx context.Context, query dto.ListAssetDomainsQuery, offset int, result *dto.PageResult[AssetDomainListRecord]) error {
+	// 先用窄列定位页面，避免排序和跳过前面各页时读取请求、响应等大字段。
+	var keys []struct {
+		ID     int64
+		Domain string
+	}
+	page := r.applyListFilters(r.db.WithContext(ctx).Table("manscan_asset_domain AS a"), query)
+	if err := page.Select("a.id, a.domain").Order(assetDomainListOrder).
+		Offset(offset).Limit(query.PageSize).Find(&keys).Error; err != nil {
+		return err
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	ids := make([]int64, len(keys))
+	domains := make([]string, len(keys))
+	for i, key := range keys {
+		ids[i], domains[i] = key.ID, key.Domain
+	}
+	return r.domainListRows(ctx, domains).Where("a.id IN ?", ids).Find(&result.Items).Error
+}
+
+const assetDomainListOrder = "a.last_alive_at DESC, a.id DESC"
+
+const assetDomainStatsColumns = `COALESCE(v.vulnerability_count, 0) AS vulnerability_count,
+	COALESCE(v.critical_count, 0) AS critical_count,
+	COALESCE(v.high_count, 0) AS high_count,
+	COALESCE(v.medium_count, 0) AS medium_count,
+	COALESCE(v.low_count, 0) AS low_count,
+	COALESCE(c.component_count, 0) AS component_count`
+
 func (r *assetDomainRepository) assetDomainListItemsQuery(ctx context.Context, query dto.ListAssetDomainsQuery) *gorm.DB {
-	return r.applyListFilters(r.withAssetDomainListStats(r.db.WithContext(ctx).Table("manscan_asset_domain AS a")), query).
-		Select(`a.*,
-			COALESCE(v.vulnerability_count, 0) AS vulnerability_count,
-			COALESCE(v.critical_count, 0) AS critical_count,
-			COALESCE(v.high_count, 0) AS high_count,
-			COALESCE(v.medium_count, 0) AS medium_count,
-			COALESCE(v.low_count, 0) AS low_count,
-			COALESCE(c.component_count, 0) AS component_count`).
-		Order("a.last_alive_at DESC").
-		Order("a.id DESC")
+	return r.applyListFilters(r.domainListRows(ctx, nil), query)
+}
+
+// domainListRows 在数据库内按原有排序规则关联端点，保留完整资产字段和零值统计。
+func (r *assetDomainRepository) domainListRows(ctx context.Context, domains []string) *gorm.DB {
+	rows := r.db.WithContext(ctx).Table("manscan_asset_domain AS a")
+	rows = r.joinDomainVulnerabilities(ctx, rows, domains)
+	rows = r.joinDomainComponents(ctx, rows, domains)
+	return rows.Select("a.*, " + assetDomainStatsColumns).Order(assetDomainListOrder)
 }
 
 func (r *assetDomainRepository) Detail(ctx context.Context, domain string) (*AssetDomainDetailRecord, error) {
@@ -348,22 +437,30 @@ func (r *assetDomainRepository) assetDomainVulnerabilityStats(ctx context.Contex
 	return stats, err
 }
 
-func (r *assetDomainRepository) withAssetDomainListStats(db *gorm.DB) *gorm.DB {
-	return db.
-		Joins(`LEFT JOIN (
-			SELECT
-				asset_endpoint,
-				COUNT(*) AS vulnerability_count,
-				SUM(CASE WHEN LOWER(COALESCE(severity, '')) = 'critical' THEN 1 ELSE 0 END) AS critical_count,
-				SUM(CASE WHEN LOWER(COALESCE(severity, '')) = 'high' THEN 1 ELSE 0 END) AS high_count,
-				SUM(CASE WHEN LOWER(COALESCE(severity, '')) = 'medium' THEN 1 ELSE 0 END) AS medium_count,
-				SUM(CASE WHEN LOWER(COALESCE(severity, '')) = 'low' THEN 1 ELSE 0 END) AS low_count
-			FROM manscan_vulnerabilities
-			WHERE asset_endpoint IS NOT NULL AND asset_endpoint <> ''
-				AND LOWER(COALESCE(status, '')) NOT IN ?
-			GROUP BY asset_endpoint
-		) AS v ON v.asset_endpoint = a.domain`, excludedAssetVulnerabilityStatuses).
-		Joins("LEFT JOIN (SELECT domain, COUNT(*) AS component_count FROM manscan_asset_domain_service_assets WHERE domain <> '' AND is_alive = ? GROUP BY domain) AS c ON c.domain = a.domain", true)
+func (r *assetDomainRepository) joinDomainVulnerabilities(ctx context.Context, db *gorm.DB, domains []string) *gorm.DB {
+	stats := r.db.WithContext(ctx).Table("manscan_vulnerabilities").
+		Select(`asset_endpoint, COUNT(*) AS vulnerability_count,
+			SUM(CASE WHEN LOWER(COALESCE(severity, '')) = 'critical' THEN 1 ELSE 0 END) AS critical_count,
+			SUM(CASE WHEN LOWER(COALESCE(severity, '')) = 'high' THEN 1 ELSE 0 END) AS high_count,
+			SUM(CASE WHEN LOWER(COALESCE(severity, '')) = 'medium' THEN 1 ELSE 0 END) AS medium_count,
+			SUM(CASE WHEN LOWER(COALESCE(severity, '')) = 'low' THEN 1 ELSE 0 END) AS low_count`)
+	if domains != nil {
+		stats = stats.Where("asset_endpoint IN ?", domains)
+	}
+	stats = stats.Where("asset_endpoint IS NOT NULL AND asset_endpoint <> ''").
+		Where("LOWER(COALESCE(status, '')) NOT IN ?", excludedAssetVulnerabilityStatuses).
+		Group("asset_endpoint")
+	return db.Joins("LEFT JOIN (?) AS v ON v.asset_endpoint = a.domain", stats)
+}
+
+func (r *assetDomainRepository) joinDomainComponents(ctx context.Context, db *gorm.DB, domains []string) *gorm.DB {
+	stats := r.db.WithContext(ctx).Table("manscan_asset_domain_service_assets").
+		Select("domain, COUNT(*) AS component_count").
+		Where("domain <> '' AND is_alive = ?", true).Group("domain")
+	if domains != nil {
+		stats = stats.Where("domain IN ?", domains)
+	}
+	return db.Joins("LEFT JOIN (?) AS c ON c.domain = a.domain", stats)
 }
 
 func (r *assetDomainRepository) applyListFilters(db *gorm.DB, query dto.ListAssetDomainsQuery) *gorm.DB {
