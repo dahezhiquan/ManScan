@@ -70,6 +70,8 @@ Authorization: Bearer <access_token>
       "medium": 15,
       "low": 8
     },
+    "processed_vulnerabilities": { "total": 44, "critical": 4, "high": 8, "medium": 18, "low": 12 },
+    "fixed_vulnerabilities": { "total": 12, "critical": 1, "high": 3, "medium": 4, "low": 3 },
     "high_risk_open_ports": 12
   }
 }
@@ -77,6 +79,7 @@ Authorization: Bearer <access_token>
 
 - 字段说明：所有数量均为整数；`vulnerability_status` 从 `manscan_vulnerabilities` 统计全部漏洞记录，不按处理状态排除，状态比较不区分大小写。`total` 包含已修复、误报、忽略和有风险暂时忽略；八个状态字段分别返回未审核、已确认、已发单、已修复、复发、误报、忽略和有风险暂时忽略的实际数量，无对应记录时返回 `0`。此全量口径仅用于漏洞处理状态，不改变资产风险、主机漏洞排行及资产漏洞数量的排除规则。
 - 待处理口径：仅统计 `status=unreviewed` 的漏洞，`total` 与 `vulnerability_status.unreviewed` 相等，等级字段依次表示严重、高危、中危、低危。`info`、`unknown` 等等级计入 `total`，不计入这四个等级字段，因此四项之和可能小于 `total`。
+- `processed_vulnerabilities` 统计已确认、已发单、复发、忽略及有风险暂时忽略（`confirmed,ticketed,recurred,ignored,risk_ignored`）。`fixed_vulnerabilities` 只统计已修复。两组与待处理分布使用相同字段、等级和总数规则，无数据时各项为 0。三组来自同一次分组查询。
 - 高危开放端口口径：`manscan_asset_host_port` 中同时满足 `is_alive=1` 和 `is_high_risk_port=1` 的记录，按 `ip_address` 与 `port_number` 去重后计数；不同主机的相同端口数字分别计数。
 - 错误码：`40101` / HTTP 401 表示未登录或令牌无效；`50301` / HTTP 503 表示查询失败或超时，`data=null`，可稍后重试。
 - 使用示例：
@@ -85,6 +88,21 @@ Authorization: Bearer <access_token>
 curl -H 'Authorization: Bearer <access_token>' \
   'http://127.0.0.1:8686/api/v1/dashboard/overview'
 ```
+
+### 获取侧边栏徽标数量
+
+登录后使用 `GET /api/v1/dashboard/badges`，无请求参数。查询全系统运行中任务数和未审核漏洞数，均为非负整数，无数据时为 0。该接口不返回列表或进度。
+
+```bash
+curl -H 'Authorization: Bearer <access_token>' \
+  'http://127.0.0.1:8686/api/v1/dashboard/badges'
+```
+
+```json
+{"code":0,"message":"success","data":{"running_scans":2,"unreviewed_vulnerabilities":40}}
+```
+
+未登录或令牌失效返回 HTTP 401（`40101`）。统计查询失败或超时返回 HTTP 503（`50301`），`data` 为 `null`，可保留上次成功值后重试。
 
 ### 获取主机与域名资产风险数量
 

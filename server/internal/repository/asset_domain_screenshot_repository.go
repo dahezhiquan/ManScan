@@ -16,6 +16,7 @@ import (
 type AssetDomainScreenshotRepository interface {
 	Migrate(ctx context.Context) error
 	Create(ctx context.Context, item *entity.AssetDomainScreenshot) error
+	FindByIDs(ctx context.Context, ids []int64) ([]AssetDomainScreenshotRecord, error)
 	FindByID(ctx context.Context, id int64) (*AssetDomainScreenshotRecord, error)
 	Latest(ctx context.Context, domain string) (*AssetDomainScreenshotRecord, error)
 	List(ctx context.Context, domain string, page, pageSize int) (*dto.PageResult[AssetDomainScreenshotRecord], error)
@@ -111,6 +112,16 @@ func (r *assetDomainScreenshotRepository) FindByID(ctx context.Context, id int64
 		return nil, err
 	}
 	return &item, nil
+}
+
+// FindByIDs 在元数据通过大小校验后批量读取当前页图片。
+func (r *assetDomainScreenshotRepository) FindByIDs(ctx context.Context, ids []int64) ([]AssetDomainScreenshotRecord, error) {
+	records := make([]AssetDomainScreenshotRecord, 0, len(ids))
+	if len(ids) == 0 {
+		return records, nil
+	}
+	err := r.db.WithContext(ctx).Where("id IN ?", ids).Find(&records).Error
+	return records, err
 }
 
 // Latest returns the newest capture with ID as a stable tie breaker.

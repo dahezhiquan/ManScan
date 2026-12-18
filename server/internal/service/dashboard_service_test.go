@@ -33,6 +33,17 @@ func (stub *dashboardRepositoryStub) check(ctx context.Context, operation string
 	return nil
 }
 
+func (stub *dashboardRepositoryStub) FindBadges(ctx context.Context) (entity.DashboardBadges, error) {
+	return entity.DashboardBadges{RunningScans: 2, UnreviewedVulnerabilities: 3}, stub.check(ctx, "badges")
+}
+
+func TestDashboardServiceBadges(t *testing.T) {
+	data, err := NewDashboardService(&dashboardRepositoryStub{}, nil).GetBadges(context.Background())
+	if err != nil || data.RunningScans != 2 || data.UnreviewedVulnerabilities != 3 {
+		t.Fatalf("badges=%+v err=%v", data, err)
+	}
+}
+
 func (stub *dashboardRepositoryStub) ListVulnerabilityCounts(ctx context.Context) ([]entity.DashboardVulnerabilityCount, error) {
 	return stub.counts, stub.check(ctx, "vulnerabilities")
 }
@@ -91,9 +102,11 @@ func TestDashboardServiceOverview(t *testing.T) {
 	}}
 	result, err := NewDashboardService(stub, nil).GetOverview(context.Background())
 	want := &dto.DashboardOverviewResponse{
-		VulnerabilityStatus:    dto.DashboardVulnerabilityStatusCounts{Total: 91, Unreviewed: 21, Confirmed: 7, Ticketed: 8, Fixed: 9, Recurred: 12, FalsePositive: 10, Ignored: 11, RiskIgnored: 13},
-		PendingVulnerabilities: dto.DashboardPendingVulnerabilityCounts{Total: 21, Critical: 1, High: 2, Medium: 3, Low: 4},
-		HighRiskOpenPorts:      7,
+		VulnerabilityStatus:      dto.DashboardVulnerabilityStatusCounts{Total: 91, Unreviewed: 21, Confirmed: 7, Ticketed: 8, Fixed: 9, Recurred: 12, FalsePositive: 10, Ignored: 11, RiskIgnored: 13},
+		PendingVulnerabilities:   dto.DashboardPendingVulnerabilityCounts{Total: 21, Critical: 1, High: 2, Medium: 3, Low: 4},
+		ProcessedVulnerabilities: dto.DashboardPendingVulnerabilityCounts{Total: 51, Critical: 7},
+		FixedVulnerabilities:     dto.DashboardPendingVulnerabilityCounts{Total: 9, Critical: 9},
+		HighRiskOpenPorts:        7,
 	}
 	if err != nil || !reflect.DeepEqual(result, want) {
 		t.Fatalf("result = %+v, error = %v, want %+v", result, err, want)

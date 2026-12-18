@@ -73,6 +73,10 @@ func TestAssetDomainScreenshotRepositoryPersistsHistory(t *testing.T) {
 	if page.Items[0].ImageBase64 != "" || page.Items[0].ImageSize != 5 {
 		t.Fatalf("list must return metadata only: %+v", page.Items[0])
 	}
+	batch, err := repo.FindByIDs(ctx, []int64{4, 2})
+	if err != nil || len(batch) != 2 || batch[0].ImageBase64 == "" || batch[1].ImageBase64 == "" {
+		t.Fatalf("batch size=%d err=%v", len(batch), err)
+	}
 	image, err := repo.FindByID(ctx, page.Items[0].ID)
 	if err != nil || image.ImageBase64 != latest.ImageBase64 {
 		t.Fatalf("image=%+v err=%v", image, err)

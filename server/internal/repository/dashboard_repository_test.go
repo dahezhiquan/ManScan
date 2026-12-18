@@ -218,6 +218,14 @@ func TestDashboardRepositoryEmptyAndCancelled(t *testing.T) {
 }
 
 func BenchmarkDashboardQueries(benchmark *testing.B) {
+	benchmarkDashboardQueries(benchmark, false)
+}
+
+func BenchmarkDashboardWithIndexes(benchmark *testing.B) {
+	benchmarkDashboardQueries(benchmark, true)
+}
+
+func benchmarkDashboardQueries(benchmark *testing.B, covering bool) {
 	db := openDashboardTestDB(benchmark)
 	hosts := make([]entity.AssetHost, 1000)
 	domains := make([]entity.AssetDomain, 1000)
@@ -254,6 +262,18 @@ func BenchmarkDashboardQueries(benchmark *testing.B) {
 			benchmark.Fatal(err)
 		}
 	}
+	if covering {
+		for _, statement := range []string{
+			"CREATE INDEX dashboard_endpoint_risk ON manscan_vulnerabilities(asset_endpoint,status,severity)",
+			"CREATE INDEX dashboard_host_risk ON manscan_vulnerabilities(asset_host,status,severity)",
+			"CREATE INDEX dashboard_status ON manscan_vulnerabilities(status,severity)",
+			"CREATE INDEX dashboard_ports ON manscan_asset_host_port(is_alive,is_high_risk_port,ip_address,port_number)",
+		} {
+			if err := db.Exec(statement).Error; err != nil {
+				benchmark.Fatal(err)
+			}
+		}
+	}
 	repo := NewDashboardRepository(db)
 	ctx := context.Background()
 	queries := map[string][]func() error{
@@ -285,5 +305,20 @@ func BenchmarkDashboardQueries(benchmark *testing.B) {
 				}
 			}
 		})
+	}
+}
+
+func TestDashboardRepositoryBadges(t *testing.T) {
+	db := openDashboardTestDB(t)
+	if err := db.Exec("CREATE TABLE manscan_scan_tasks (status TEXT)").Error; err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Exec("INSERT INTO manscan_scan_tasks VALUES ('running'), ('success')").Error; err != nil {
+		t.Fatal(err)
+	}
+	createDashboardRows(t, db, &[]entity.Vulnerability{{Status: "UNREVIEWED"}, {Status: "unreviewed"}, {Status: "risk_ignored"}})
+	counts, err := NewDashboardRepository(db).FindBadges(context.Background())
+	if err != nil || counts.RunningScans != 1 || counts.UnreviewedVulnerabilities != 2 {
+		t.Fatalf("counts=%+v err=%v", counts, err)
 	}
 }

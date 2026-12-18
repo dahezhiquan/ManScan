@@ -210,14 +210,17 @@ func (s *assetDomainScreenshotRepositoryStub) Create(_ context.Context, item *en
 	return nil
 }
 
-func (s *assetDomainScreenshotRepositoryStub) FindByID(_ context.Context, id int64) (*repository.AssetDomainScreenshotRecord, error) {
+func (s *assetDomainScreenshotRepositoryStub) FindByIDs(_ context.Context, ids []int64) ([]repository.AssetDomainScreenshotRecord, error) {
 	s.findCalls++
-	for _, item := range s.page.Items {
-		if item.ID == id {
-			return &item, nil
-		}
+	records := make([]repository.AssetDomainScreenshotRecord, 0, len(ids))
+	for i := len(s.page.Items) - 1; i >= 0; i-- {
+		records = append(records, s.page.Items[i])
 	}
-	return nil, errors.New("missing test screenshot")
+	return records, nil
+}
+
+func (s *assetDomainScreenshotRepositoryStub) FindByID(_ context.Context, id int64) (*repository.AssetDomainScreenshotRecord, error) {
+	return nil, errors.New("unexpected per-image lookup")
 }
 
 func TestAssetDomainScreenshotPageLimitBeforeLoadingImages(t *testing.T) {
@@ -229,5 +232,16 @@ func TestAssetDomainScreenshotPageLimitBeforeLoadingImages(t *testing.T) {
 	_, err := NewAssetDomainService(nil, stub).ListScreenshots(context.Background(), dto.ListAssetDomainScreenshotsQuery{Domain: "app.example.test:443"})
 	if !errors.Is(err, ErrAssetDomainScreenshotPageTooLarge) || stub.findCalls != 0 {
 		t.Fatalf("err=%v image reads=%d", err, stub.findCalls)
+	}
+}
+
+func TestAssetDomainScreenshotsPreserveOrder(t *testing.T) {
+	stub := &assetDomainScreenshotRepositoryStub{page: &dto.PageResult[repository.AssetDomainScreenshotRecord]{Items: []repository.AssetDomainScreenshotRecord{
+		{ID: 2, ContentType: "image/png", ImageBase64: "YQ==", ImageSize: 1},
+		{ID: 1, ContentType: "image/png", ImageBase64: "Yg==", ImageSize: 1},
+	}}}
+	page, err := NewAssetDomainService(nil, stub).ListScreenshots(context.Background(), dto.ListAssetDomainScreenshotsQuery{Domain: "app.example.test"})
+	if err != nil || stub.findCalls != 1 || len(page.Items) != 2 || page.Items[0].ImageBase64 != "YQ==" || page.Items[1].ImageBase64 != "Yg==" {
+		t.Fatalf("page=%+v calls=%d err=%v", page, stub.findCalls, err)
 	}
 }

@@ -2,6 +2,7 @@ package scanruntime
 
 import (
 	"bufio"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -1935,45 +1936,11 @@ func ReadLogEventsBeforeFromFile(path string, offset int64, limit int) ([]TaskLo
 	return events, matched > len(events), nextOffset, nil
 }
 
+// ReadFrontendLogEventsBeforeFromFile 读取历史日志的前一页。
 func ReadFrontendLogEventsBeforeFromFile(path string, offset int64, limit int) ([]TaskLogEvent, bool, int64, error) {
-	file, err := os.Open(path)
-	if err != nil {
-		return nil, false, 0, err
-	}
-	defer file.Close()
-
-	scanner := bufio.NewScanner(file)
-	scanner.Buffer(make([]byte, 0, 64*1024), 2*1024*1024)
-
-	events := make([]TaskLogEvent, 0, limit)
-	matched := 0
-	seenResults := make(map[string]struct{})
-	indexedResults := make(map[string]int)
-
-	for scanner.Scan() {
-		var event TaskLogEvent
-		if err := json.Unmarshal(scanner.Bytes(), &event); err != nil {
-			continue
-		}
-		if offset > 0 && event.Seq >= offset {
-			break
-		}
-		if ShouldHideFrontendLogEvent(event) {
-			continue
-		}
-
-		events, matched = appendLatestFrontendEvent(events, seenResults, indexedResults, matched, limit, event)
-	}
-	if err := scanner.Err(); err != nil {
-		return nil, false, 0, err
-	}
-
-	nextOffset := int64(0)
-	if len(events) > 0 {
-		nextOffset = events[0].Seq
-	}
-
-	return events, matched > len(events), nextOffset, nil
+	var reader HistoryReader
+	page, err := reader.Before(context.Background(), path, offset, limit)
+	return page.Events, page.HasMore, page.NextOffset, err
 }
 
 func ParseInt64(value string) int64 {

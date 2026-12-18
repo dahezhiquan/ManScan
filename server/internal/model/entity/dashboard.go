@@ -28,3 +28,9 @@ type DashboardFingerprintCount struct {
 	Fingerprint string `gorm:"column:fingerprint"`
 	Count       int64  `gorm:"column:count"`
 }
+
+// DashboardBadges 映射导航栏所需的两个计数。
+type DashboardBadges struct {
+	RunningScans              int64 `gorm:"column:running_scans"`
+	UnreviewedVulnerabilities int64 `gorm:"column:unreviewed_vulnerabilities"`
+}

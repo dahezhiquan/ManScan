@@ -2686,10 +2686,16 @@ func (s *scanTaskRepositoryStub) ListNameOptions(_ context.Context, _ dto.ListSc
 	return &dto.PageResult[dto.ScanTaskNameOption]{}, nil
 }
 
-func (s *scanTaskRepositoryStub) ListAll(_ context.Context, _ dto.ListScanTasksQuery) ([]dto.ScanTaskListItem, error) {
-	items := make([]dto.ScanTaskListItem, len(s.listAllItems))
-	copy(items, s.listAllItems)
-	return items, nil
+func (s *scanTaskRepositoryStub) ListHighRisk(_ context.Context, q dto.ListScanTasksQuery, live map[int64]bool) (*dto.PageResult[dto.ScanTaskListItem], error) {
+	var items []dto.ScanTaskListItem
+	for _, item := range s.listAllItems {
+		high, ok := live[item.ID]
+		if high || (!ok && hasHighRiskResult(item)) {
+			items = append(items, item)
+		}
+	}
+	start := min((q.Page-1)*q.PageSize, len(items))
+	return &dto.PageResult[dto.ScanTaskListItem]{Page: q.Page, PageSize: q.PageSize, Total: len(items), TotalPages: (len(items) + q.PageSize - 1) / q.PageSize, Items: items[start:min(start+q.PageSize, len(items))]}, nil
 }
 
 func (s *scanTaskRepositoryStub) Stats(_ context.Context) (*dto.ScanTaskStats, error) {

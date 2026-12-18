@@ -136,7 +136,9 @@ func (s *assetDomainService) ListScreenshots(ctx context.Context, query dto.List
 		return nil, err
 	}
 	var totalBytes int64
+	ids := make([]int64, 0, len(page.Items))
 	for _, record := range page.Items {
+		ids = append(ids, record.ID)
 		if record.ImageSize < 0 || record.ImageSize > maxAssetDomainScreenshotSize {
 			return nil, ErrAssetDomainScreenshotTooLarge
 		}
@@ -145,16 +147,27 @@ func (s *assetDomainService) ListScreenshots(ctx context.Context, query dto.List
 	if totalBytes > maxAssetDomainScreenshotPageBytes {
 		return nil, ErrAssetDomainScreenshotPageTooLarge
 	}
+	records, err := s.screenshotRepository.FindByIDs(ctx, ids)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[int64]repository.AssetDomainScreenshotRecord, len(records))
+	for _, record := range records {
+		byID[record.ID] = record
+	}
 	items := make([]dto.AssetDomainScreenshot, 0, len(page.Items))
 	for _, metadata := range page.Items {
-		record, err := s.screenshotRepository.FindByID(ctx, metadata.ID)
-		if err != nil {
+		record, ok := byID[metadata.ID]
+		if !ok {
+			return nil, gorm.ErrRecordNotFound
+		}
+		if record.ImageSize != metadata.ImageSize {
+			return nil, ErrAssetDomainScreenshotTooLarge
+		}
+		if err := validateStoredScreenshot(record); err != nil {
 			return nil, err
 		}
-		if err := validateStoredScreenshot(*record); err != nil {
-			return nil, err
-		}
-		items = append(items, toAssetDomainScreenshot(*record))
+		items = append(items, toAssetDomainScreenshot(record))
 	}
 	return &dto.PageResult[dto.AssetDomainScreenshot]{
 		Page: page.Page, PageSize: page.PageSize, Total: page.Total, TotalPages: page.TotalPages, Items: items,

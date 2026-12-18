@@ -19,6 +19,7 @@ func TestNewRouterRegistersVulnerabilityStatusRoutes(t *testing.T) {
 
 	router := NewRouter(nil, noopAuthHandler{}, noopAuthService{}, noopTemplateHandler{}, noopScanTaskHandler{}, noopVulnerabilityHandler{}, noopAssetDomainHandler{}, noopAssetHostHandler{}, noopAssetConfigCenterHandler{}, noopThirdPartyAPIKeyHandler{}, noopSettingHandler{}, noopDashboardHandler{}, noopVulnerabilityIntelligenceHandler{}, nil, nil, nil, nil, nil)
 	routes := router.Routes()
+	assertRouteRegistered(t, routes, "GET", "/api/v1/dashboard/badges")
 	assertRouteRegistered(t, routes, "GET", "/api/v1/dashboard/overview")
 	assertRouteRegistered(t, routes, "GET", "/api/v1/dashboard/asset-risks")
 	assertRouteRegistered(t, routes, "GET", "/api/v1/dashboard/host-rankings")
@@ -80,7 +81,7 @@ func assertRouteRegistered(t *testing.T, routes gin.RoutesInfo, method, path str
 func TestDashboardRoutesRequireAuthentication(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	router := NewRouter(logx.New(), noopAuthHandler{}, noopAuthService{}, noopTemplateHandler{}, noopScanTaskHandler{}, noopVulnerabilityHandler{}, noopAssetDomainHandler{}, noopAssetHostHandler{}, noopAssetConfigCenterHandler{}, noopThirdPartyAPIKeyHandler{}, noopSettingHandler{}, noopDashboardHandler{}, noopVulnerabilityIntelligenceHandler{}, nil, nil, nil, nil, nil)
-	for _, path := range []string{"overview", "asset-risks", "host-rankings", "service-fingerprints"} {
+	for _, path := range []string{"overview", "badges", "asset-risks", "host-rankings", "service-fingerprints"} {
 		recorder := httptest.NewRecorder()
 		router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/v1/dashboard/"+path, nil))
 		if recorder.Code != http.StatusUnauthorized {
@@ -141,6 +142,7 @@ type noopAuthHandler struct{}
 
 type noopDashboardHandler struct{}
 
+func (noopDashboardHandler) GetBadges(*gin.Context)              {}
 func (noopDashboardHandler) GetOverview(*gin.Context)            {}
 func (noopDashboardHandler) GetAssetRisks(*gin.Context)          {}
 func (noopDashboardHandler) GetHostRankings(*gin.Context)        {}

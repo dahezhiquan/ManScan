@@ -10,6 +10,7 @@ import (
 
 // DashboardHandler 定义主页仪表盘区块接口。
 type DashboardHandler interface {
+	GetBadges(c *gin.Context)
 	GetOverview(c *gin.Context)
 	GetAssetRisks(c *gin.Context)
 	GetHostRankings(c *gin.Context)
@@ -23,6 +24,16 @@ type dashboardHandler struct {
 // NewDashboardHandler 创建主页仪表盘处理器。
 func NewDashboardHandler(dashboardService service.DashboardService) DashboardHandler {
 	return &dashboardHandler{service: dashboardService}
+}
+
+// GetBadges 返回导航栏计数。
+func (dashboard *dashboardHandler) GetBadges(ctx *gin.Context) {
+	data, err := dashboard.service.GetBadges(ctx.Request.Context())
+	if err != nil {
+		response.Fail(ctx, errcode.ServiceUnavailable, "获取导航栏统计失败，请稍后重试")
+		return
+	}
+	response.Success(ctx, data)
 }
 
 // GetOverview 返回仪表盘漏洞及端口概览。

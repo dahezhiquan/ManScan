@@ -53,6 +53,7 @@ func NewRouter(
 		protected.GET("/monitor/metrics", monitorMetricHandler.List)
 		protected.GET("/monitor/metrics/history", monitorMetricHandler.History)
 	}
+	protected.GET("/dashboard/badges", dashboardHandler.GetBadges)
 	protected.GET("/dashboard/overview", dashboardHandler.GetOverview)
 	protected.GET("/dashboard/asset-risks", dashboardHandler.GetAssetRisks)
 	protected.GET("/dashboard/host-rankings", dashboardHandler.GetHostRankings)

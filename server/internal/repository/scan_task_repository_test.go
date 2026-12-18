@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"ManScan/server/internal/model/dto"
 	"ManScan/server/internal/model/entity"
 
 	"gorm.io/driver/sqlite"
@@ -256,5 +257,44 @@ func TestScanTaskRepositoryStatsComparesTextRequestCountsNumerically(t *testing.
 	}
 	if stats.SavedRequests != 965 {
 		t.Fatalf("SavedRequests = %d, want 965", stats.SavedRequests)
+	}
+}
+
+// 实时高危、实时清零和历史计数应共同参与分页，且不可跳过原有筛选。
+func TestScanTaskRepositoryHighRiskPage(t *testing.T) {
+	db, err := gorm.Open(sqlite.Open(filepath.Join(t.TempDir(), "tasks.db")), &gorm.Config{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = db.AutoMigrate(&entity.ScanTask{}, &entity.ScanTaskResult{}); err != nil {
+		t.Fatal(err)
+	}
+	for i, name := range []string{"one", "two", "three", "four", "five"} {
+		task := entity.ScanTask{ID: int64(i + 1), TaskNo: name, Name: name, Status: "success"}
+		if i == 4 {
+			task.Status = "running"
+		}
+		if err = db.Create(&task).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	results := []entity.ScanTaskResult{{TaskID: 1, HighCount: 1}, {TaskID: 2, CriticalCount: 1}, {TaskID: 3, MediumCount: 1}}
+	if err = db.Create(&results).Error; err != nil {
+		t.Fatal(err)
+	}
+	repo := NewScanTaskRepository(db)
+	ordinary, err := repo.List(context.Background(), dto.ListScanTasksQuery{Page: 2, PageSize: 2})
+	if err != nil || ordinary.Total != 5 || len(ordinary.Items) != 2 || ordinary.Items[0].ID != 3 || ordinary.Items[1].CriticalCount != 1 {
+		t.Fatalf("unfiltered page=%+v err=%v", ordinary, err)
+	}
+	persisted, err := repo.ListHighRisk(context.Background(), dto.ListScanTasksQuery{}, nil)
+	if err != nil || persisted.Total != 2 || len(persisted.Items) != 2 || persisted.Items[0].ID != 2 {
+		t.Fatalf("persisted page=%+v err=%v", persisted, err)
+	}
+	for i, id := range []int64{4, 1, 0} {
+		page, err := repo.ListHighRisk(context.Background(), dto.ListScanTasksQuery{Page: i + 1, PageSize: 1, Statuses: []string{"success"}}, map[int64]bool{2: false, 4: true, 5: true})
+		if err != nil || page.Total != 2 || page.TotalPages != 2 || (id == 0 && len(page.Items) != 0) || (id != 0 && (len(page.Items) != 1 || page.Items[0].ID != id)) {
+			t.Fatalf("page=%+v err=%v", page, err)
+		}
 	}
 }

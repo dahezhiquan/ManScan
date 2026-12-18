@@ -5,6 +5,8 @@ import (
 	"errors"
 	"time"
 
+	"golang.org/x/sync/singleflight"
+
 	"ManScan/server/internal/model/dto"
 	"ManScan/server/internal/model/entity"
 	"ManScan/server/internal/pkg/logx"
@@ -13,6 +15,7 @@ import (
 
 // DashboardService 定义主页各区块的数据获取服务。
 type DashboardService interface {
+	GetBadges(ctx context.Context) (*dto.DashboardBadgesResponse, error)
 	GetOverview(ctx context.Context) (*dto.DashboardOverviewResponse, error)
 	GetAssetRisks(ctx context.Context) (*dto.DashboardAssetRisksResponse, error)
 	GetHostRankings(ctx context.Context) (*dto.DashboardHostRankingsResponse, error)
@@ -20,8 +23,9 @@ type DashboardService interface {
 }
 
 type dashboardService struct {
-	repository repository.DashboardRepository
-	logger     *logx.Logger
+	repository  repository.DashboardRepository
+	logger      *logx.Logger
+	riskQueries singleflight.Group
 }
 
 // ErrDashboardUnavailable 表示主页数据暂时无法获取。
@@ -34,7 +38,32 @@ func NewDashboardService(repo repository.DashboardRepository, logger *logx.Logge
 	return &dashboardService{repository: repo, logger: logger}
 }
 
-// GetOverview 获取漏洞状态、未审核漏洞等级及高危开放端口数量。
+// GetBadges 获取导航栏计数。
+func (dashboard *dashboardService) GetBadges(ctx context.Context) (*dto.DashboardBadgesResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, dashboardQueryTimeout)
+	defer cancel()
+	counts, err := dashboard.repository.FindBadges(ctx)
+	if err != nil {
+		return nil, dashboard.queryError(ctx, "badges", err)
+	}
+	return &dto.DashboardBadgesResponse{RunningScans: counts.RunningScans, UnreviewedVulnerabilities: counts.UnreviewedVulnerabilities}, nil
+}
+
+func addDashboardSeverity(counts *dto.DashboardPendingVulnerabilityCounts, count entity.DashboardVulnerabilityCount) {
+	counts.Total += count.Count
+	switch count.Severity {
+	case "critical":
+		counts.Critical += count.Count
+	case "high":
+		counts.High += count.Count
+	case "medium":
+		counts.Medium += count.Count
+	case "low":
+		counts.Low += count.Count
+	}
+}
+
+// GetOverview 从同一份分组数据生成状态和三个等级分布。
 func (dashboard *dashboardService) GetOverview(ctx context.Context) (*dto.DashboardOverviewResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, dashboardQueryTimeout)
 	defer cancel()
@@ -52,23 +81,14 @@ func (dashboard *dashboardService) GetOverview(ctx context.Context) (*dto.Dashbo
 		switch count.Status {
 		case vulnerabilityStatusUnreviewed:
 			result.VulnerabilityStatus.Unreviewed += count.Count
-			result.PendingVulnerabilities.Total += count.Count
-			switch count.Severity {
-			case "critical":
-				result.PendingVulnerabilities.Critical += count.Count
-			case "high":
-				result.PendingVulnerabilities.High += count.Count
-			case "medium":
-				result.PendingVulnerabilities.Medium += count.Count
-			case "low":
-				result.PendingVulnerabilities.Low += count.Count
-			}
+			addDashboardSeverity(&result.PendingVulnerabilities, count)
 		case vulnerabilityStatusConfirmed:
 			result.VulnerabilityStatus.Confirmed += count.Count
 		case vulnerabilityStatusTicketed:
 			result.VulnerabilityStatus.Ticketed += count.Count
 		case vulnerabilityStatusFixed:
 			result.VulnerabilityStatus.Fixed += count.Count
+			addDashboardSeverity(&result.FixedVulnerabilities, count)
 		case vulnerabilityStatusRecurred:
 			result.VulnerabilityStatus.Recurred += count.Count
 		case vulnerabilityStatusFalsePositive:
@@ -78,6 +98,10 @@ func (dashboard *dashboardService) GetOverview(ctx context.Context) (*dto.Dashbo
 		case vulnerabilityStatusRiskIgnored:
 			result.VulnerabilityStatus.RiskIgnored += count.Count
 		}
+		switch count.Status {
+		case vulnerabilityStatusConfirmed, vulnerabilityStatusTicketed, vulnerabilityStatusRecurred, vulnerabilityStatusIgnored, vulnerabilityStatusRiskIgnored:
+			addDashboardSeverity(&result.ProcessedVulnerabilities, count)
+		}
 	}
 	return result, nil
 }
@@ -86,6 +110,28 @@ func (dashboard *dashboardService) GetOverview(ctx context.Context) (*dto.Dashbo
 func (dashboard *dashboardService) GetAssetRisks(ctx context.Context) (*dto.DashboardAssetRisksResponse, error) {
 	ctx, cancel := context.WithTimeout(ctx, dashboardQueryTimeout)
 	defer cancel()
+	if ctx.Err() != nil {
+		return nil, ErrDashboardUnavailable
+	}
+	// 只合并同时进行的全局统计，不缓存已完成的结果。单个客户端退出不影响其他等待者。
+	result := dashboard.riskQueries.DoChan("asset-risks", func() (any, error) {
+		shared, stop := context.WithTimeout(context.WithoutCancel(ctx), dashboardQueryTimeout)
+		defer stop()
+		return dashboard.loadAssetRisks(shared)
+	})
+	select {
+	case <-ctx.Done():
+		return nil, ErrDashboardUnavailable
+	case r := <-result:
+		if r.Err != nil {
+			return nil, r.Err
+		}
+		data := *r.Val.(*dto.DashboardAssetRisksResponse)
+		return &data, nil
+	}
+}
+
+func (dashboard *dashboardService) loadAssetRisks(ctx context.Context) (*dto.DashboardAssetRisksResponse, error) {
 	hosts, err := dashboard.repository.FindHostRiskCounts(ctx)
 	if err != nil {
 		return nil, dashboard.queryError(ctx, "host_risks", err)

@@ -85,6 +85,7 @@ type scanTaskService struct {
 	rootDir                   string
 	runtimeDir                string
 
+	history    scanruntime.HistoryReader
 	mu         sync.RWMutex
 	states     map[int64]*scanTaskRuntime
 	taskRunner func(taskID int64, plan *normalizedTaskRequest, runtime *scanTaskRuntime)
@@ -499,11 +500,30 @@ func (s *scanTaskService) Resume(ctx context.Context, taskID int64) (*dto.Resume
 }
 
 func (s *scanTaskService) List(ctx context.Context, query dto.ListScanTasksQuery) (*dto.PageResult[dto.ScanTaskListItem], error) {
+	var page *dto.PageResult[dto.ScanTaskListItem]
+	var err error
+	var summaries map[int64]scanruntime.ResultSummary
 	if query.HasHighRisk {
-		return s.listHighRiskTasks(ctx, query)
+		// 先复制引用，避免持有服务锁读取各任务的快照或等待数据库。
+		s.mu.RLock()
+		states := make(map[int64]*scanruntime.State, len(s.states))
+		for id, runtime := range s.states {
+			if runtime != nil && runtime.state != nil {
+				states[id] = runtime.state
+			}
+		}
+		s.mu.RUnlock()
+		summaries = make(map[int64]scanruntime.ResultSummary, len(states))
+		live := make(map[int64]bool, len(states))
+		for id, state := range states {
+			summary := state.SnapshotResultSummary()
+			summaries[id] = summary
+			live[id] = hasHighRiskResult(dto.ScanTaskListItem{CriticalCount: summary.CriticalCount, HighCount: summary.HighCount})
+		}
+		page, err = s.repository.ListHighRisk(ctx, query, live)
+	} else {
+		page, err = s.repository.List(ctx, query)
 	}
-
-	page, err := s.repository.List(ctx, query)
 	if err != nil {
 		return nil, err
 	}
@@ -511,12 +531,12 @@ func (s *scanTaskService) List(ctx context.Context, query dto.ListScanTasksQuery
 	now := time.Now()
 	for index := range page.Items {
 		item := &page.Items[index]
-		progress := s.getProgress(ctx, item.ID, item.Status)
-		if state := s.getState(item.ID); state != nil {
+		if summary, ok := summaries[item.ID]; ok {
+			applyRuntimeResultSummaryToListItem(item, summary)
+		} else if state := s.getState(item.ID); state != nil && !query.HasHighRisk {
 			applyRuntimeResultSummaryToListItem(item, state.SnapshotResultSummary())
-			progress = state.SnapshotProgress()
 		}
-		applyProgressSnapshotToListItem(item, progress)
+		applyProgressSnapshotToListItem(item, s.getProgress(ctx, item.ID, item.Status))
 		item.DurationSeconds = calculateTaskDurationSeconds(item.StartedAt, item.FinishedAt, now)
 	}
 
@@ -540,81 +560,18 @@ func (s *scanTaskService) Stats(ctx context.Context) (*dto.ScanTaskStats, error)
 	return &copyStats, nil
 }
 
-func (s *scanTaskService) listHighRiskTasks(ctx context.Context, query dto.ListScanTasksQuery) (*dto.PageResult[dto.ScanTaskListItem], error) {
-	page := query.Page
-	if page <= 0 {
-		page = 1
-	}
-	pageSize := query.PageSize
-	if pageSize <= 0 {
-		pageSize = 10
-	}
-
-	items, err := s.repository.ListAll(ctx, query)
-	if err != nil {
-		return nil, err
-	}
-
-	now := time.Now()
-	filteredItems := make([]dto.ScanTaskListItem, 0, len(items))
-	for index := range items {
-		item := &items[index]
-		progress := s.getProgress(ctx, item.ID, item.Status)
-		if state := s.getState(item.ID); state != nil {
-			applyRuntimeResultSummaryToListItem(item, state.SnapshotResultSummary())
-			progress = state.SnapshotProgress()
-		}
-		applyProgressSnapshotToListItem(item, progress)
-		item.DurationSeconds = calculateTaskDurationSeconds(item.StartedAt, item.FinishedAt, now)
-		if !hasHighRiskResult(*item) {
-			continue
-		}
-		filteredItems = append(filteredItems, *item)
-	}
-
-	total := len(filteredItems)
-	totalPages := 0
-	if total > 0 {
-		totalPages = (total + pageSize - 1) / pageSize
-	}
-
-	start := (page - 1) * pageSize
-	if start >= total {
-		return &dto.PageResult[dto.ScanTaskListItem]{
-			Page:       page,
-			PageSize:   pageSize,
-			Total:      total,
-			TotalPages: totalPages,
-			Items:      []dto.ScanTaskListItem{},
-		}, nil
-	}
-
-	end := start + pageSize
-	if end > total {
-		end = total
-	}
-
-	return &dto.PageResult[dto.ScanTaskListItem]{
-		Page:       page,
-		PageSize:   pageSize,
-		Total:      total,
-		TotalPages: totalPages,
-		Items:      filteredItems[start:end],
-	}, nil
-}
-
 func (s *scanTaskService) Get(ctx context.Context, taskID int64) (*dto.GetScanTaskResponse, error) {
 	task, err := s.repository.FindByID(ctx, taskID)
 	if err != nil {
 		return nil, err
 	}
-	summary, err := s.buildTaskSummary(ctx, task)
+	summary, progress, err := s.buildTaskSummary(ctx, task)
 	if err != nil {
 		return nil, err
 	}
 	return &dto.GetScanTaskResponse{
 		Task:     summary,
-		Progress: s.getProgress(ctx, taskID, task.Status),
+		Progress: progress,
 	}, nil
 }
 
@@ -623,7 +580,7 @@ func (s *scanTaskService) GetConfig(ctx context.Context, taskID int64) (*dto.Sca
 	if err != nil {
 		return nil, err
 	}
-	summary, err := s.buildTaskSummary(ctx, task)
+	summary, _, err := s.buildTaskSummary(ctx, task)
 	if err != nil {
 		return nil, err
 	}
@@ -648,7 +605,7 @@ func (s *scanTaskService) GetLogs(ctx context.Context, taskID, offset int64, lim
 	if err != nil {
 		return nil, err
 	}
-	summary, err := s.buildTaskSummary(ctx, task)
+	summary, progress, err := s.buildTaskSummary(ctx, task)
 	if err != nil {
 		return nil, err
 	}
@@ -657,7 +614,6 @@ func (s *scanTaskService) GetLogs(ctx context.Context, taskID, offset int64, lim
 		limit = scanruntime.DefaultLogPageSize
 	}
 
-	progress := s.getProgress(ctx, taskID, task.Status)
 	state := s.getState(taskID)
 	finished := progress.Finished || isFinishedTaskStatus(task.Status)
 	useBefore := strings.EqualFold(direction, logDirectionBefore) || (strings.TrimSpace(direction) == "" && finished)
@@ -667,11 +623,11 @@ func (s *scanTaskService) GetLogs(ctx context.Context, taskID, offset int64, lim
 		if state != nil {
 			page = state.FrontendEventsBefore(offset, limit)
 		} else {
-			events, hasMore, nextOffset, readErr := scanruntime.ReadFrontendLogEventsBeforeFromFile(s.logFilePath(taskID), offset, limit)
+			history, readErr := s.history.Before(ctx, s.logFilePath(taskID), offset, limit)
 			if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 				return nil, readErr
 			}
-			page = scanruntime.TaskLogsPage{Events: events, HasMore: hasMore, NextOffset: nextOffset}
+			page = history
 		}
 	} else if state != nil {
 		page = state.EventsSince(offset, limit)
@@ -752,14 +708,14 @@ func (s *scanTaskService) Subscribe(
 	if err != nil {
 		return nil, scanruntime.TaskProgressSnapshot{}, nil, 0, nil, nil, nil, nil, err
 	}
-	taskSummary, err := s.buildTaskSummary(ctx, task)
+	taskSummary, savedProgress, err := s.buildTaskSummary(ctx, task)
 	if err != nil {
 		return nil, scanruntime.TaskProgressSnapshot{}, nil, 0, nil, nil, nil, nil, err
 	}
 
 	state := s.getState(taskID)
 	if state == nil || state.SnapshotProgress().Finished || isFinishedTaskStatus(task.Status) {
-		progress := s.getProgress(ctx, taskID, task.Status)
+		progress := savedProgress
 		events, _, nextOffset, readErr := scanruntime.ReadLogEventsFromFile(s.logFilePath(taskID), offset, scanruntime.MaxLogPageSize)
 		if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 			return nil, scanruntime.TaskProgressSnapshot{}, nil, 0, nil, nil, nil, nil, readErr
@@ -2052,16 +2008,17 @@ func calculateSavedRequests(totalRequests, realRequests int64) int64 {
 	return saved
 }
 
-func (s *scanTaskService) buildTaskSummary(ctx context.Context, task *entity.ScanTask) (dto.ScanTaskSummary, error) {
+func (s *scanTaskService) buildTaskSummary(ctx context.Context, task *entity.ScanTask) (dto.ScanTaskSummary, scanruntime.TaskProgressSnapshot, error) {
+	progress := s.getProgress(ctx, task.ID, task.Status)
 	summary := toScanTaskSummary(task, nil)
 	if state := s.getState(task.ID); state != nil {
 		applyRuntimeResultSummary(&summary, state.SnapshotResultSummary())
-		return summary, nil
+		return summary, progress, nil
 	}
 
 	result, err := s.findTaskResult(ctx, task.ID)
 	if err != nil {
-		return dto.ScanTaskSummary{}, err
+		return dto.ScanTaskSummary{}, progress, err
 	}
 	if result != nil {
 		summary = toScanTaskSummary(task, result)
@@ -2069,8 +2026,8 @@ func (s *scanTaskService) buildTaskSummary(ctx context.Context, task *entity.Sca
 	if deduped, ok := s.loadDedupedResultSummaryFromMatchLog(task.ID, summary.TargetCount); ok {
 		applyRuntimeResultSummary(&summary, mergeResultSummaryCounts(deduped, entityResultRequestSummary(result)))
 	}
-	applyProgressHostCounts(&summary, s.getProgress(ctx, task.ID, task.Status))
-	return summary, nil
+	applyProgressHostCounts(&summary, progress)
+	return summary, progress, nil
 }
 
 func applyProgressHostCounts(summary *dto.ScanTaskSummary, progress scanruntime.TaskProgressSnapshot) {
@@ -2159,7 +2116,7 @@ func mergeResultSummaryCounts(counts, requestStats scanruntime.ResultSummary) sc
 }
 
 func (s *scanTaskService) loadDedupedResultSummaryFromMatchLog(taskID int64, targetCount int) (scanruntime.ResultSummary, bool) {
-	summary, ok, err := scanruntime.ReadResultSummaryFromMatchLog(s.matchLogFilePath(taskID), targetCount)
+	summary, ok, err := s.history.Summary(s.matchLogFilePath(taskID), targetCount)
 	if err != nil {
 		if !errors.Is(err, os.ErrNotExist) && s.logger != nil {
 			s.logger.Error("read match log summary failed", "task_id", taskID, "error", err)

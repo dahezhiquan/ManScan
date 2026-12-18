@@ -13,7 +13,7 @@ type DashboardVulnerabilityStatusCounts struct {
 	RiskIgnored   int64 `json:"risk_ignored"`
 }
 
-// DashboardPendingVulnerabilityCounts 表示未审核漏洞的等级分布。
+// DashboardPendingVulnerabilityCounts 表示一个处理状态集合的漏洞等级分布。
 type DashboardPendingVulnerabilityCounts struct {
 	Total    int64 `json:"total"`
 	Critical int64 `json:"critical"`
@@ -22,11 +22,19 @@ type DashboardPendingVulnerabilityCounts struct {
 	Low      int64 `json:"low"`
 }
 
+// DashboardBadgesResponse 仅返回导航栏徽标数量。
+type DashboardBadgesResponse struct {
+	RunningScans              int64 `json:"running_scans"`
+	UnreviewedVulnerabilities int64 `json:"unreviewed_vulnerabilities"`
+}
+
 // DashboardOverviewResponse 表示主页概览统计。
 type DashboardOverviewResponse struct {
-	VulnerabilityStatus    DashboardVulnerabilityStatusCounts  `json:"vulnerability_status"`
-	PendingVulnerabilities DashboardPendingVulnerabilityCounts `json:"pending_vulnerabilities"`
-	HighRiskOpenPorts      int64                               `json:"high_risk_open_ports"`
+	VulnerabilityStatus      DashboardVulnerabilityStatusCounts  `json:"vulnerability_status"`
+	PendingVulnerabilities   DashboardPendingVulnerabilityCounts `json:"pending_vulnerabilities"`
+	ProcessedVulnerabilities DashboardPendingVulnerabilityCounts `json:"processed_vulnerabilities"`
+	FixedVulnerabilities     DashboardPendingVulnerabilityCounts `json:"fixed_vulnerabilities"`
+	HighRiskOpenPorts        int64                               `json:"high_risk_open_ports"`
 }
 
 // DashboardAssetRiskCounts 表示资产最高风险等级的数量分布。

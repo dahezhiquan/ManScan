@@ -2,6 +2,7 @@ package scanruntime
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -1357,5 +1358,59 @@ func writeTaskLogEvents(t *testing.T, path string, events []TaskLogEvent) {
 	}
 	if err := file.Close(); err != nil {
 		t.Fatalf("Close() error = %v", err)
+	}
+}
+
+func TestHistoryReaderPagesAndInvalidation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "events.jsonl")
+	var r HistoryReader
+	ctx := context.Background()
+	events := []TaskLogEvent{
+		{Seq: 1, Level: "info", Type: "progress"},
+		{Seq: 2, Level: "match", Type: "result", ResultKey: "a"},
+		{Seq: 3, Level: "info", Type: "progress", Message: strings.Repeat("x", 150000)},
+		{Seq: 4, Level: "warn", Type: "stderr"},
+		{Seq: 5, Level: "match", Type: "result", ResultKey: "a"},
+	}
+	writeTaskLogEvents(t, path, events)
+	page, err := r.Before(ctx, path, 0, 2)
+	if err != nil || len(page.Events) != 2 || !page.HasMore || page.NextOffset != 3 || page.Events[0].Message != events[2].Message || page.Events[1].Seq != 5 {
+		t.Fatalf("first page offset=%d err=%v", page.NextOffset, err)
+	}
+	page, err = r.Before(ctx, path, page.NextOffset, 2)
+	if err != nil || len(page.Events) != 2 || page.HasMore || page.NextOffset != 1 || page.Events[1].Seq != 2 {
+		t.Fatalf("previous page=%+v err=%v", page, err)
+	}
+	if err = os.WriteFile(path, []byte("bad json\n"+`{"seq":2,"level":"info","type":"progress"}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	page, err = r.Before(ctx, path, 3, 2)
+	if err != nil || len(page.Events) != 1 || page.NextOffset != 2 || page.HasMore {
+		t.Fatalf("after rewrite=%+v err=%v", page, err)
+	}
+	cancelled, cancel := context.WithCancel(ctx)
+	cancel()
+	if _, err = r.Before(cancelled, path, 0, 1); err != context.Canceled {
+		t.Fatalf("cancelled err=%v", err)
+	}
+}
+
+func TestHistoryReaderSummaryRefresh(t *testing.T) {
+	var r HistoryReader
+	path := filepath.Join(t.TempDir(), "match.log")
+	event := TaskLogEvent{Seq: 1, Level: "match", Type: "result", ResultKey: "a", Severity: "high"}
+	writeTaskLogEvents(t, path, []TaskLogEvent{event, event})
+	for _, targets := range []int{1, 2} {
+		got, ok, err := r.Summary(path, targets)
+		if err != nil || !ok || got.TargetCount != targets || got.HighCount != 1 {
+			t.Fatalf("summary=%+v err=%v", got, err)
+		}
+	}
+	event.ResultKey = "b"
+	event.Severity = "low"
+	writeTaskLogEvents(t, path, []TaskLogEvent{event})
+	got, ok, err := r.Summary(path, 1)
+	if err != nil || !ok || got.LowCount != 1 || got.HighCount != 0 {
+		t.Fatalf("rewritten summary=%+v err=%v", got, err)
 	}
 }

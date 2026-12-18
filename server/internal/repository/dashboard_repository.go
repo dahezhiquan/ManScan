@@ -10,6 +10,7 @@ import (
 
 // DashboardRepository 定义主页统计所需的聚合查询。
 type DashboardRepository interface {
+	FindBadges(ctx context.Context) (entity.DashboardBadges, error)
 	ListVulnerabilityCounts(ctx context.Context) ([]entity.DashboardVulnerabilityCount, error)
 	CountHighRiskOpenPorts(ctx context.Context) (int64, error)
 	FindHostRiskCounts(ctx context.Context) (entity.DashboardAssetRiskCount, error)
@@ -29,11 +30,23 @@ func NewDashboardRepository(db *gorm.DB) DashboardRepository {
 	return &dashboardRepository{db: db}
 }
 
+// FindBadges 在同一条查询中获取两个计数，不加载列表或任务进度。
+func (repo *dashboardRepository) FindBadges(ctx context.Context) (entity.DashboardBadges, error) {
+	var counts entity.DashboardBadges
+	err := repo.db.WithContext(ctx).Raw(`SELECT
+  (SELECT COUNT(*) FROM manscan_scan_tasks WHERE status = ?) AS running_scans,
+  (SELECT COUNT(*) FROM manscan_vulnerabilities WHERE LOWER(status) = ?) AS unreviewed_vulnerabilities`, "running", "unreviewed").Scan(&counts).Error
+	return counts, err
+}
+
 // ListVulnerabilityCounts 按状态和等级统计全部漏洞，供主页展示完整处理状态。
 func (repo *dashboardRepository) ListVulnerabilityCounts(ctx context.Context) ([]entity.DashboardVulnerabilityCount, error) {
 	counts := make([]entity.DashboardVulnerabilityCount, 0)
-	err := repo.db.WithContext(ctx).Model(&entity.Vulnerability{}).
-		Select("LOWER(COALESCE(status, '')) AS status, LOWER(COALESCE(severity, '')) AS severity, COUNT(*) AS count").
+	// 先按索引原始列聚合，仅对汇总后的小结果集归一化和合并大小写。
+	groups := repo.db.WithContext(ctx).Model(&entity.Vulnerability{}).
+		Select("status, severity, COUNT(*) AS n").Group("status, severity")
+	err := repo.db.WithContext(ctx).Table("(?) AS grouped_counts", groups).
+		Select("LOWER(COALESCE(status, '')) AS status, LOWER(COALESCE(severity, '')) AS severity, SUM(n) AS count").
 		Group("LOWER(COALESCE(status, '')), LOWER(COALESCE(severity, ''))").Scan(&counts).Error
 	return counts, err
 }

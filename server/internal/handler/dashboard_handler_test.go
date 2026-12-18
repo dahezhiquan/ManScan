@@ -17,6 +17,10 @@ type dashboardServiceStub struct {
 	err error
 }
 
+func (stub dashboardServiceStub) GetBadges(context.Context) (*dto.DashboardBadgesResponse, error) {
+	return &dto.DashboardBadgesResponse{}, stub.err
+}
+
 func (stub dashboardServiceStub) GetOverview(context.Context) (*dto.DashboardOverviewResponse, error) {
 	return &dto.DashboardOverviewResponse{}, stub.err
 }
@@ -38,7 +42,7 @@ func TestDashboardHandlerResponses(t *testing.T) {
 	for _, serviceErr := range []error{nil, errors.New("secret SQL database error")} {
 		handler := NewDashboardHandler(dashboardServiceStub{err: serviceErr})
 		for name, method := range map[string]gin.HandlerFunc{
-			"overview": handler.GetOverview, "asset-risks": handler.GetAssetRisks,
+			"badges": handler.GetBadges, "overview": handler.GetOverview, "asset-risks": handler.GetAssetRisks,
 			"host-rankings": handler.GetHostRankings, "service-fingerprints": handler.GetServiceFingerprints,
 		} {
 			t.Run(name+"/"+http.StatusText(dashboardExpectedStatus(serviceErr)), func(t *testing.T) {
