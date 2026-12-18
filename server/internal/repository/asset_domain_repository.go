@@ -230,7 +230,7 @@ func (r *assetDomainRepository) List(ctx context.Context, query dto.ListAssetDom
 	}
 	filterByVulnerabilities := len(query.RiskLevels) > 0 || query.HasVulnerability != nil
 	filterByStats := filterByVulnerabilities || query.HasComponent != nil
-	if filterByStats && query.Page-1 <= math.MaxInt/query.PageSize && supportsDomainWindowCount(r.db.Dialector) {
+	if filterByStats && query.Page-1 <= math.MaxInt/query.PageSize && supportsAssetWindowCount(r.db.Dialector) {
 		if err := r.listDomainStatsPage(ctx, query, result); err != nil {
 			return nil, err
 		}
@@ -271,7 +271,7 @@ func (r *assetDomainRepository) List(ctx context.Context, query dto.ListAssetDom
 }
 
 // 只在已知支持窗口函数的数据库上使用，未识别版本沿用独立计数。
-func supportsDomainWindowCount(dialect gorm.Dialector) bool {
+func supportsAssetWindowCount(dialect gorm.Dialector) bool {
 	if dialect.Name() == "sqlite" {
 		return true
 	}

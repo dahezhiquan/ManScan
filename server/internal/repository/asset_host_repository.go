@@ -2,6 +2,8 @@ package repository
 
 import (
 	"context"
+	"database/sql"
+	"math"
 	"strings"
 	"time"
 
@@ -67,46 +69,119 @@ func NewAssetHostRepository(db *gorm.DB) AssetHostRepository {
 	return &assetHostRepository{db: db}
 }
 
+const assetHostListOrder = "h.last_alive_at DESC, h.id DESC"
+
+// List 在同一只读快照中查询分页、总数和明细，避免并发更新导致筛选结果与统计不符。
 func (r *assetHostRepository) List(ctx context.Context, query dto.ListAssetHostsQuery) (*dto.PageResult[AssetHostListRecord], error) {
-	page := query.Page
-	if page <= 0 {
-		page = 1
-	}
-	pageSize := query.PageSize
-	if pageSize <= 0 {
-		pageSize = 10
-	}
-
-	baseQuery := r.applyListFilters(r.withAssetHostListStats(r.db.WithContext(ctx).Table("manscan_asset_host AS h")), query)
-	var total int64
-	if err := baseQuery.Count(&total).Error; err != nil {
+	var result *dto.PageResult[AssetHostListRecord]
+	err := r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		reader := assetHostRepository{db: tx}
+		var err error
+		result, err = reader.listHostPage(ctx, query)
+		return err
+	}, &sql.TxOptions{ReadOnly: true, Isolation: sql.LevelRepeatableRead})
+	if err != nil {
 		return nil, err
 	}
+	return result, nil
+}
 
-	items := make([]AssetHostListRecord, 0)
-	if err := r.assetHostListItemsQuery(ctx, query).
-		Offset((page - 1) * pageSize).
-		Limit(pageSize).
-		Find(&items).Error; err != nil {
+func (r *assetHostRepository) listHostPage(ctx context.Context, query dto.ListAssetHostsQuery) (*dto.PageResult[AssetHostListRecord], error) {
+	if query.Page <= 0 {
+		query.Page = 1
+	}
+	if query.PageSize <= 0 {
+		query.PageSize = 10
+	}
+	result := &dto.PageResult[AssetHostListRecord]{
+		Page: query.Page, PageSize: query.PageSize, Items: make([]AssetHostListRecord, 0),
+	}
+
+	// 关联筛选需要遍历匹配记录，支持窗口函数时同时计算总数，避免重复分组。
+	filterByStats := len(query.RiskLevels) > 0 || query.HasVulnerability != nil || query.HasPort != nil
+	offsetValid := query.Page-1 <= math.MaxInt/query.PageSize
+	window := filterByStats && supportsAssetWindowCount(r.db.Dialector)
+	columns := "h.id, h.ip_address"
+	if window {
+		columns += ", COUNT(*) OVER () AS matched_total"
+	}
+	var keys []struct {
+		ID           int64
+		IPAddress    string
+		MatchedTotal int
+	}
+	if offsetValid {
+		if err := r.hostPageCandidates(ctx, query).Select(columns).Order(assetHostListOrder).
+			Offset((query.Page - 1) * query.PageSize).Limit(query.PageSize).Find(&keys).Error; err != nil {
+			return nil, err
+		}
+	}
+
+	// 越界时窗口无法携带总数，仍须返回准确的页数和空数组。
+	switch {
+	case window && len(keys) > 0:
+		result.Total = keys[0].MatchedTotal
+	case len(keys) < query.PageSize && (query.Page == 1 || len(keys) > 0):
+		result.Total = (query.Page-1)*query.PageSize + len(keys)
+	default:
+		var total int64
+		if err := r.hostPageCandidates(ctx, query).Count(&total).Error; err != nil {
+			return nil, err
+		}
+		result.Total = int(total)
+	}
+	if result.Total > 0 {
+		result.TotalPages = 1 + (result.Total-1)/query.PageSize
+	}
+	if len(keys) == 0 {
+		return result, nil
+	}
+
+	ids := make([]int64, len(keys))
+	addresses := make([]string, len(keys))
+	for i, key := range keys {
+		ids[i], addresses[i] = key.ID, key.IPAddress
+	}
+	if err := r.hostListRows(ctx, addresses).Where("h.id IN ?", ids).Find(&result.Items).Error; err != nil {
 		return nil, err
 	}
+	return result, nil
+}
 
-	totalPages := 0
-	if total > 0 {
-		totalPages = int((total + int64(pageSize) - 1) / int64(pageSize))
+// hostPageCandidates 只有最高风险筛选需要先按等级汇总。存在性筛选命中首条即可。
+func (r *assetHostRepository) hostPageCandidates(ctx context.Context, query dto.ListAssetHostsQuery) *gorm.DB {
+	db := r.db.WithContext(ctx).Table("manscan_asset_host AS h")
+	if len(query.RiskLevels) > 0 {
+		db = r.joinHostVulnerabilities(ctx, db, nil)
+	} else if query.HasVulnerability != nil {
+		db = db.Where(`EXISTS (SELECT 1 FROM manscan_vulnerabilities
+			WHERE asset_host = h.ip_address AND asset_host <> ''
+			AND LOWER(COALESCE(status, '')) NOT IN ?) = ?`, excludedAssetVulnerabilityStatuses, *query.HasVulnerability)
+		query.HasVulnerability = nil
 	}
-
-	return &dto.PageResult[AssetHostListRecord]{
-		Page:       page,
-		PageSize:   pageSize,
-		Total:      int(total),
-		TotalPages: totalPages,
-		Items:      items,
-	}, nil
+	if query.HasPort != nil {
+		db = db.Where(`EXISTS (SELECT 1 FROM manscan_asset_host_port
+			WHERE ip_address = h.ip_address AND ip_address <> '' AND is_alive = ? AND port_number IS NOT NULL) = ?`, true, *query.HasPort)
+		query.HasPort = nil
+	}
+	return r.applyListFilters(db, query)
 }
 
 func (r *assetHostRepository) assetHostListItemsQuery(ctx context.Context, query dto.ListAssetHostsQuery) *gorm.DB {
-	return r.applyListFilters(r.withAssetHostListStats(r.db.WithContext(ctx).Table("manscan_asset_host AS h")), query).
+	return r.applyListFilters(r.hostListRows(ctx, nil), query)
+}
+
+// hostListRows 保留数据库的 IP 比较规则。导出传 nil 时统计全部匹配主机。
+func (r *assetHostRepository) hostListRows(ctx context.Context, addresses []string) *gorm.DB {
+	ports := r.db.WithContext(ctx).Table("manscan_asset_host_port").
+		Select("ip_address, COUNT(DISTINCT port_number) AS port_count").
+		Where("ip_address <> '' AND is_alive = ?", true).Group("ip_address")
+	if addresses != nil {
+		ports = ports.Where("ip_address IN ?", addresses)
+	}
+	db := r.db.WithContext(ctx).Table("manscan_asset_host AS h")
+	return r.joinHostVulnerabilities(ctx, db, addresses).
+		Joins("LEFT JOIN (?) AS p ON p.ip_address = h.ip_address", ports).
 		Select(`h.*,
 			COALESCE(v.vulnerability_count, 0) AS vulnerability_count,
 			COALESCE(v.critical_count, 0) AS critical_count,
@@ -114,8 +189,7 @@ func (r *assetHostRepository) assetHostListItemsQuery(ctx context.Context, query
 			COALESCE(v.medium_count, 0) AS medium_count,
 			COALESCE(v.low_count, 0) AS low_count,
 			COALESCE(p.port_count, 0) AS port_count`).
-		Order("h.last_alive_at DESC").
-		Order("h.id DESC")
+		Order(assetHostListOrder)
 }
 
 func (r *assetHostRepository) Detail(ctx context.Context, ipAddress string) (*AssetHostDetailRecord, error) {
@@ -192,22 +266,20 @@ func (r *assetHostRepository) assetHostVulnerabilityStats(ctx context.Context, i
 	return stats, err
 }
 
-func (r *assetHostRepository) withAssetHostListStats(db *gorm.DB) *gorm.DB {
-	return db.
-		Joins(`LEFT JOIN (
-			SELECT
-				asset_host,
-				COUNT(*) AS vulnerability_count,
-				SUM(CASE WHEN LOWER(COALESCE(severity, '')) = 'critical' THEN 1 ELSE 0 END) AS critical_count,
-				SUM(CASE WHEN LOWER(COALESCE(severity, '')) = 'high' THEN 1 ELSE 0 END) AS high_count,
-				SUM(CASE WHEN LOWER(COALESCE(severity, '')) = 'medium' THEN 1 ELSE 0 END) AS medium_count,
-				SUM(CASE WHEN LOWER(COALESCE(severity, '')) = 'low' THEN 1 ELSE 0 END) AS low_count
-			FROM manscan_vulnerabilities
-			WHERE asset_host IS NOT NULL AND asset_host <> ''
-				AND LOWER(COALESCE(status, '')) NOT IN ?
-			GROUP BY asset_host
-		) AS v ON v.asset_host = h.ip_address`, excludedAssetVulnerabilityStatuses).
-		Joins("LEFT JOIN (SELECT ip_address, COUNT(DISTINCT port_number) AS port_count FROM manscan_asset_host_port WHERE ip_address <> '' AND is_alive = ? GROUP BY ip_address) AS p ON p.ip_address = h.ip_address", true)
+func (r *assetHostRepository) joinHostVulnerabilities(ctx context.Context, db *gorm.DB, addresses []string) *gorm.DB {
+	stats := r.db.WithContext(ctx).Table("manscan_vulnerabilities").
+		Select(`asset_host, COUNT(*) AS vulnerability_count,
+			SUM(CASE WHEN LOWER(COALESCE(severity, '')) = 'critical' THEN 1 ELSE 0 END) AS critical_count,
+			SUM(CASE WHEN LOWER(COALESCE(severity, '')) = 'high' THEN 1 ELSE 0 END) AS high_count,
+			SUM(CASE WHEN LOWER(COALESCE(severity, '')) = 'medium' THEN 1 ELSE 0 END) AS medium_count,
+			SUM(CASE WHEN LOWER(COALESCE(severity, '')) = 'low' THEN 1 ELSE 0 END) AS low_count`)
+	if addresses != nil {
+		stats = stats.Where("asset_host IN ?", addresses)
+	}
+	stats = stats.Where("asset_host IS NOT NULL AND asset_host <> ''").
+		Where("LOWER(COALESCE(status, '')) NOT IN ?", excludedAssetVulnerabilityStatuses).
+		Group("asset_host")
+	return db.Joins("LEFT JOIN (?) AS v ON v.asset_host = h.ip_address", stats)
 }
 
 func (r *assetHostRepository) applyListFilters(db *gorm.DB, query dto.ListAssetHostsQuery) *gorm.DB {
