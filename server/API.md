@@ -1997,7 +1997,7 @@ curl --fail -X DELETE -H "Authorization: Bearer $TOKEN" \
   - 列表默认按严重级别从高到低排序：`critical`、`high`、`medium`、`low`、`info`、`unknown`；同级别按 `last_found_at DESC, id DESC` 排序。
   - `keyword` 匹配逻辑为 `vulnerability_name OR template_id` 模糊匹配，该 OR 条件与其他筛选条件整体做 AND 组合。
   - `severity`、`status`、`protocol` 为精确匹配；协议值按模板顶层执行块白名单归一化，例如 `network` 会按 `tcp` 处理。
-  - 漏洞状态包括：`unreviewed` 未审核、`confirmed` 已确认、`ticketed` 已发单、`fixed` 已修复、`recurred` 复发、`false_positive` 误报、`ignored` 忽略、`risk_ignored` 有风险暂时忽略。同一漏洞指纹的已修复漏洞再次命中时自动变为复发并清空 `fixed_at`；其他状态保持不变。
+  - 漏洞状态包括：`unreviewed` 未审核、`confirmed` 已确认、`ticketed` 已发单、`fixed` 已修复、`recurred` 复发、`false_positive` 误报、`ignored` 忽略、`risk_ignored` 有风险暂时忽略。同一漏洞指纹再次命中且未匹配自动忽略规则时，已修复漏洞变为复发并清空 `fixed_at`，其他状态保持不变。命中规则时按下文“可忽略漏洞规则”处理。
   - `asset_endpoint`、`template_id`、`vulnerability_name`、`latest_scan_task_name` 为大小写不敏感的模糊匹配。同一参数的多个值按 OR 匹配，不同参数按 AND 组合。
   - 资产筛选仅匹配 `asset_endpoint` 字段，不匹配解析得到的 `asset_host` 或完整路径 `asset_path`；例如 `app.example.test:443` 只匹配包含该端点的记录，输入 `app.example.test` 可匹配该域名的不同端口。原 `asset_host` 查询参数已移除，不再参与筛选；响应中的 `asset_host` 字段保留。
   - `tag` 和 `tags` 含义一致；`severity` 和 `level` 含义一致，前端任选一种命名即可。
@@ -2105,6 +2105,72 @@ curl "http://127.0.0.1:8686/api/v1/vulnerabilities/by-asset?asset_host=192.0.2.1
 curl -o vulnerabilities.xlsx "http://127.0.0.1:8686/api/v1/vulnerabilities/export?asset_endpoint=app.example.test%3A443&status=unreviewed&severity=high&tag=cve"
 ```
 
+### 可忽略漏洞规则
+
+服务启动时同步 `manscan_vulnerability_ignore_rules` 表。全局规则按 `template_id` 和 `network_scope` 精确匹配，模板 ID 区分大小写。同一模板可以分别配置内网和外网规则，名称和原因只用于展示。增删改只影响之后入库的检出结果，不追溯历史记录，也不会在删除规则时自动恢复已忽略的漏洞。
+
+- 优先使用资产端点，缺失时使用资产主机。有效的多段域名中任一标签以 `-int` 结尾时按内网处理，其他多段域名按外网处理。域名同时带有解析 IP 时仍按域名判定。
+- IP 复用资产配置中心的 network 网段匹配顺序。区域名含“内网”或“私网”时为内网，含“外网”或“公网”时为外网。区域未标明范围时，IPv4 私有地址和 IPv6 唯一本地地址按内网处理。范围冲突、其余无法判断的地址、网段配置读取失败的 IP 均不自动忽略。
+- 每批检出结果入库前读取对应规则。命中时新漏洞直接写为 `ignored`。已有 `ignored`、`confirmed`、`ticketed`、`fixed`、`false_positive` 保持原状态，已修复漏洞同时保留原 `fixed_at`。仅 `unreviewed`、`recurred`、`risk_ignored` 转为 `ignored`。照常更新最近发现时间等检出信息。规则查询失败时按原有逻辑入库。首次新增高危、严重漏洞的通知条件保持不变。
+
+以下接口均需 Bearer 登录凭证。成功返回 HTTP 200 和 `{"code":0,"message":"success","data":...}`。错误响应的 `data` 为 `null`，`message` 为具体原因。公共错误码为 `40001`（参数错误）、`40101`（未登录或凭证失效）、`50001`（服务端处理失败）。写操作仅管理员可用，权限不足返回 `40301`。
+
+#### 新增可忽略漏洞规则
+
+`POST /api/v1/vulnerability-ignore-rules`
+
+| JSON 字段 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `template_id` | string | 是 | 取自检出记录，最多 255 字符，去除首尾空白后不能为空、含空白或控制字符，也不能是占位值 `unknown-template` |
+| `network_scope` | string | 是 | `internal` 内网或 `external` 外网 |
+| `vulnerability_name` | string | 否 | 漏洞名称，最多 255 字符，默认空字符串 |
+| `reason` | string | 否 | 忽略原因，最多 500 字符，默认空字符串 |
+
+请求示例及成功响应如下。相同模板与范围重复时返回 `40001`。
+
+```http
+POST /api/v1/vulnerability-ignore-rules
+Content-Type: application/json
+
+{"template_id":"demo-rule","network_scope":"internal","vulnerability_name":"示例漏洞","reason":"已完成内网风险评估"}
+```
+
+```json
+{"code":0,"message":"success","data":{"id":12,"template_id":"demo-rule","network_scope":"internal","vulnerability_name":"示例漏洞","reason":"已完成内网风险评估","created_at":"2026-12-21T10:00:00+08:00","updated_at":"2026-12-21T10:00:00+08:00"}}
+```
+
+#### 修改可忽略漏洞规则
+
+`PUT /api/v1/vulnerability-ignore-rules/:id` 的路径参数 `id` 为必填正整数。JSON 请求字段、类型和必填项同新增，整体替换，省略的名称和原因会清空。成功时 `data` 为更新后的完整规则，格式同新增。重复规则返回 `40001`，记录不存在返回 `40401`。
+
+```http
+PUT /api/v1/vulnerability-ignore-rules/12
+Content-Type: application/json
+
+{"template_id":"demo-rule","network_scope":"external","reason":"已完成外网风险评估"}
+```
+
+#### 删除可忽略漏洞规则
+
+`DELETE /api/v1/vulnerability-ignore-rules/:id` 的路径参数 `id` 为必填正整数，无请求体。示例请求 `DELETE /api/v1/vulnerability-ignore-rules/12` 成功时返回 `{"code":0,"message":"success","data":{"id":12}}`。记录不存在返回 `40401`。
+
+#### 分页查询可忽略漏洞规则
+
+`GET /api/v1/vulnerability-ignore-rules` 对所有已登录用户开放。
+
+| 查询参数 | 类型 | 必填 | 说明 |
+| --- | --- | --- | --- |
+| `page` | int | 否 | 从 1 开始，默认 1，最大 2147483647 |
+| `page_size` | int | 否 | 1 至 100，默认 10 |
+| `template_id` | string | 否 | 精确匹配，最多 255 字符 |
+| `network_scope` | string | 否 | `internal` 或 `external`，默认全部 |
+
+示例请求 `GET /api/v1/vulnerability-ignore-rules?page=1&page_size=10&network_scope=internal&template_id=demo-rule`。按 ID 倒序，`items` 中每项与新增响应的 `data` 相同。分页或筛选参数非法返回 `40001`。空结果示例如下。
+
+```json
+{"code":0,"message":"success","data":{"page":1,"pageSize":10,"total":0,"totalPages":0,"items":[]}}
+```
+
 ## 19. 更新漏洞状态
 
 - 请求方法和路径：`PATCH /api/v1/vulnerabilities/:id/status`
@@ -2142,7 +2208,7 @@ curl -o vulnerabilities.xlsx "http://127.0.0.1:8686/api/v1/vulnerabilities/expor
   - 该接口只更新单个漏洞；如需批量更新，请使用 `PATCH /api/v1/vulnerabilities/status`。
   - 当 `status=fixed` 时，后端会将 `fixed_at` 更新为当前服务器时间。
   - 当 `status` 为其他任一允许状态时，后端会清空 `fixed_at`。
-  - `risk_ignored` 表示风险仍存在、暂缓处理，与原 `ignored` 独立。仍计入资产风险、漏洞数量及扫描报告，再次扫描命中时保持该状态；没有自动到期或自动恢复逻辑，可通过同一接口手动切换状态。前后端需同步更新，无需数据库迁移。
+  - `risk_ignored` 表示风险仍存在、暂缓处理，与原 `ignored` 独立。仍计入资产风险、漏洞数量及扫描报告，再次扫描命中时若匹配可忽略漏洞规则则变为 `ignored`，否则保持该状态。没有自动到期或自动恢复逻辑，可通过同一接口手动切换状态。前后端需同步更新，无需数据库迁移。
   - 状态值会去除首尾空格并转为小写后保存。
   - 漏洞状态含义：`unreviewed` 未审核、`confirmed` 已确认、`ticketed` 已发单、`fixed` 已修复、`recurred` 复发、`false_positive` 误报、`ignored` 忽略、`risk_ignored` 有风险暂时忽略。
 
@@ -3538,6 +3604,7 @@ curl -X POST -H 'Authorization: Bearer <access_token>' -H 'Content-Type: applica
 - 初始化 SQL：`docs/SQL/insert_manscan_scheduled_job_aliyun_avd_no_cve_sync.sql`，按 `job_type` 判断，可重复执行。
 - `config_json`：可选 `{"request_delay_ms":250,"max_pages":0}`；请求间隔范围 0-60000 毫秒（0 使用 250 毫秒默认值），最大列表页数范围 0-10000（0 使用 10000 页上限）。
 - 抓取流程：顺序请求阿里云 `/high-risk/list?page=N`，解析 AVD 编号、标题、类型、披露时间及状态，对所有有效 AVD 编号请求详情页，不按列表状态、标题或详情中的 CVE 筛选；详情中的 CVE 作为采集信息保留，漏洞编号始终使用 AVD 编号。同次采集按 AVD 编号去重，列表结束时停止。列表与详情均限制为 HTTPS 固定主机 `avd.aliyun.com`，响应体最大 16 MiB，具备请求超时、退避重试、Cookie Jar，并执行页面 WAF 校验脚本以取得校验后的 URL。进度在抓取阶段按“已处理列表页/最大列表页数”逐页推送，抓取完成后切换为详情数据库同步、产物写入和完成阶段提示。
+- 执行记录中，首页没有有效条目、返回访问验证页或列表结构无法识别时，任务状态为 `failed`，具体原因见 `error_message`。列表页或详情页要求滑块验证时，本次阿里云同步立即停止，保留原有数据和上次产物。只有读取过有效列表后，后续空表才表示分页结束。
 - 详情产物：包含 AVD/CVE 编号、标题、严重等级、利用情况、补丁情况、披露时间、描述、解决建议、参考 URL 数组、阿里云评分、评分拆分指标、CWE、受影响软件、阿里云安全产品覆盖、列表元数据、来源 URL 和抓取时间。源页面未提供的字段为空或缺省，不从描述推断填充。
 - 输出：为兼容既有下载及综合任务打包，继续原子写入 `data/tmp/aliyun_avd/no_cve_vulnerabilities.json`，实际包含有 CVE 和无 CVE 的记录；JSON 历史字段 `no_cve_candidate_count` 现统计全部去重后的 AVD 候选数量。执行记录登记产物路径，可通过定时任务产出下载接口获取。存在部分详情失败时保留成功记录和错误摘要，任务状态标记失败。
 - 数据库映射：在一个事务中按 `source=avd` 与 AVD 编号更新或新增 `manscan_vulnerability_intelligence_records`，并按漏洞编号和 URL 幂等写入参考链接到 `manscan_vulnerability_intelligence_articles`。records 根据详情中的 CVE 分类：包含 CVE 编号时写入 `category=cve`（与 VulnX 一致），无 CVE 编号时写入 `category=non-cve`；仍以 AVD 编号作为漏洞编号，写入标题、描述、解决建议、阿里云评分、披露时间到 `created_at`，severity 转为 `critical`/`high`/`medium`/`low`/`none`，`is_poc` 在利用情况或 EXP 成熟度为“EXP 已公开”或“POC 已公开”时为 1；`vulnerability_impact` 不写，`updated_at` 不由任务写入。articles 的 `source` 固定为 `avd`，`url` 为参考链接，`added_at` 不由任务写入。已有记录更新时保留现有 `updated_at`、`vulnerability_impact`；新增时间列由数据库默认值生成。
@@ -3552,7 +3619,7 @@ curl -X POST -H 'Authorization: Bearer <access_token>' -H 'Content-Type: applica
 - `job_type`：`vulnerability_intelligence.incremental`
 - 初始化 SQL：`docs/SQL/insert_manscan_scheduled_job_vulnerability_incremental.sql`，默认每天 02:00 执行，按 `job_type` 判断后可重复执行。默认超时 21600 秒；任务顺序执行三个渠道。
 - 渠道失败隔离：长亭、阿里云、VulnX 顺序执行，某个渠道失败后记录 `<来源>.failed` 进度并继续下一个渠道；最后统一汇总渠道、产物和预警补偿推送的错误，存在整体错误时执行记录为 `failed`，进度阶段为 `finished_with_errors`，说明列出各渠道结果并保留已成功推送数量。进度 100% 表示渠道已尝试结束，不代表全部成功。已成功入库及推送的数据不回滚。任务取消、总超时、共享预警配置初始化失败或进度持久化不可用仍会提前结束。
-- 执行顺序：长亭全部漏洞列表、阿里云高危列表全部漏洞及详情、VulnX 前一小时的 UTC CVE Release 增量及缺失项详情；若本次是该综合任务配置时区下的 00:00 定时执行，则 VulnX 改为获取完整 CVE 列表。综合任务中，长亭和阿里云逐页检查当前页编号是否全部已存在，而非仅检查第一页。长亭在每页入库前按 `source=chaitin + ct_id` 判断；若全部已存在，更新完当前页后停止请求后续列表页，此判断不受 `cve_id` 影响。阿里云在每页详情请求前按 `source=avd + AVD 编号` 判断，不限制 CVE；全部已存在时跳过当前页全部详情请求并停止后续列表页。当前页仍有新编号则继续分页；空列表按数据源结束条件停止，编号缺失不作为“整页已存在”的依据。例：第 1 页有新编号、第 2 页全部已存在，则第 2 页停止，不再读取第 3 页。进度说明显示实际停止页码。该提前停止逻辑仅用于综合任务，不影响独立的长亭、阿里云全量同步任务。各来源任务分别报告阶段、当前值、总量和说明，综合任务进度按渠道阶段推进；每个数据源无论成功或失败都继续下一个，并保留失败渠道及原因。
+- 执行顺序：长亭全部漏洞列表、阿里云高危列表全部漏洞及详情、VulnX 前一小时的 UTC CVE Release 增量及缺失项详情；若本次是该综合任务配置时区下的 00:00 定时执行，则 VulnX 改为获取完整 CVE 列表。综合任务中，长亭和阿里云逐页检查当前页编号是否全部已存在，而非仅检查第一页。长亭在每页入库前按 `source=chaitin + ct_id` 判断；若全部已存在，更新完当前页后停止请求后续列表页，此判断不受 `cve_id` 影响。阿里云在每页详情请求前按 `source=avd + AVD 编号` 判断，不限制 CVE；全部已存在时跳过当前页全部详情请求并停止后续列表页。当前页仍有新编号则继续分页。阿里云首页为空或遇到访问验证时，该渠道标记失败，继续执行后续渠道，本次不生成汇总文件。首页条目均已入库时仍按成功处理。编号缺失不作为“整页已存在”的依据。例：第 1 页有新编号、第 2 页全部已存在，则第 2 页停止，不再读取第 3 页。进度说明显示实际停止页码。该提前停止逻辑仅用于综合任务，不影响独立的长亭、阿里云全量同步任务。各来源任务分别报告阶段、当前值、总量和说明，综合任务进度按渠道阶段推进；每个数据源无论成功或失败都继续下一个，并保留失败渠道及原因。
 - 长亭与阿里云：按各自来源和漏洞编号匹配现有记录；新编号插入，字段有变化时更新映射字段，参考链接按来源同步差异。其他来源和关联表不受影响。
 - VulnX：综合增量任务根据计划触发时间和任务时区，换算到 UTC 后读取前一小时对应的 `cve_YYYY-MM-DD_HH00Z` Release 小时增量 ZIP，从 `deltaCves/` 文件名提取 CVE 编号。增量 ZIP 优先通过对应附件的 GitHub 官方资产 API 下载（`Accept: application/octet-stream`）；API 下载或 ZIP 解析失败后，回退到该附件的 `browser_download_url`。两条路径分别沿用临时网络错误最多尝试 3 次的策略；任务取消、任务上下文超时或进度上报失败时直接停止。两条路径均失败时保留各自错误原因；任务进度显示当前下载方式和回退提示。小时 ZIP 是相对当日 UTC baseline 的累计增量。比如 `Asia/Shanghai` 任务在 2026-11-26 15:00 执行时，读取 `cve_2026-11-26_0600Z` Release；本地日期与 UTC 日期不同时，Release 日期按换算后的 UTC 时间确定。每天本地 00:00 的计划执行仍读取 GitHub 完整 CVE 列表，重新建立全量编号基准。Release 不存在、ZIP 下载失败或解析失败时，本次 VulnX 渠道失败并保留上一次成功的 `cves.txt`。独立 VulnX 任务仍读取完整 CVE 列表。获取编号后，按 1000 个编号一批检查 `source=vulnx`；只对数据库中不存在的编号请求详情并新增完整情报快照，已有 CVE 不进行重复 API 请求。
 - API Key：综合任务和独立 VulnX 任务均从数据库读取 `cve_file_names.sync`（“全量 CVE 列表获取”）的 `api_key_id` 用于 GitHub 列表请求，从 `vulnx_vulnerability.sync`（“全量 VulnX 漏洞更新（长耗时）”）读取 `api_key_id` 用于 VulnX 详情请求。两种请求分别使用对应 Key 的共享限流；综合任务自身的 `api_key_id` 不参与这两种请求。综合任务进入 VulnX 阶段时才读取这两项配置；缺失或读取失败记为 VulnX 渠道失败，不影响长亭和阿里云执行。独立 VulnX 任务仍直接失败。列表任务未绑定 Key 时 GitHub 请求回退到 `GITHUB_TOKEN`，VulnX 任务未绑定 Key 时详情请求回退到 `PDCP_API_KEY`。

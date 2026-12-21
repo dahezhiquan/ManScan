@@ -75,6 +75,7 @@ type scanTaskService struct {
 	notifier                  ScanStartNotifier
 	repository                repository.ScanTaskRepository
 	vulnerabilityRepository   repository.VulnerabilityRepository
+	ignoreRules               repository.VulnerabilityIgnoreRuleRepository
 	assetDomainRepository     repository.AssetDomainRepository
 	screenshotRepository      repository.AssetDomainScreenshotRepository
 	screenshotCapturerFactory func(context.Context, dto.CreateScanTaskRequest) (ScreenshotCapturer, error)
@@ -116,6 +117,7 @@ type scanTaskRuntime struct {
 func NewScanTaskService(
 	repo repository.ScanTaskRepository,
 	vulnerabilityRepo repository.VulnerabilityRepository,
+	ignoreRules repository.VulnerabilityIgnoreRuleRepository,
 	assetDomainRepo repository.AssetDomainRepository,
 	screenshotRepo repository.AssetDomainScreenshotRepository,
 	assetHostRepo repository.AssetHostRepository,
@@ -139,6 +141,7 @@ func NewScanTaskService(
 		notifier:                  notifier,
 		repository:                repo,
 		vulnerabilityRepository:   vulnerabilityRepo,
+		ignoreRules:               ignoreRules,
 		assetDomainRepository:     assetDomainRepo,
 		screenshotRepository:      screenshotRepo,
 		screenshotCapturerFactory: NewBrowserScreenshotCapturer,
@@ -1561,14 +1564,14 @@ func normalizeInteractshServer(raw string) (string, error) {
 			return "", fmt.Errorf("interactsh_server 端口必须在 1 到 65535 之间")
 		}
 	}
-	if !validInteractshHostname(parsed.Hostname()) {
+	if !validHostname(parsed.Hostname()) {
 		return "", fmt.Errorf("interactsh_server 主机名不合法")
 	}
 
 	return strings.TrimSuffix(server, "/"), nil
 }
 
-func validInteractshHostname(hostname string) bool {
+func validHostname(hostname string) bool {
 	if net.ParseIP(hostname) != nil || hostname == "localhost" {
 		return true
 	}

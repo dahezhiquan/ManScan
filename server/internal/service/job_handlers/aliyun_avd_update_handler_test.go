@@ -3,6 +3,7 @@ package job_handlers
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
@@ -92,6 +93,92 @@ type avdRecordingRepository struct {
 func (r *avdRecordingRepository) UpsertAVD(_ context.Context, bundle *repository.VulnerabilityIntelligenceBundle) error {
 	r.records = append(r.records, bundle)
 	return nil
+}
+
+func TestAVDHandlerRejectsEmptyFirstPage(t *testing.T) {
+	for _, mode := range []string{"full", "incremental"} {
+		t.Run(mode, func(t *testing.T) {
+			repo := &avdRecordingRepository{}
+			handler := NewAliyunAVDUpdateHandler(t.TempDir(), repo)
+			path := avdOutputPath(handler.rootDir)
+			if err := writeAVDCollection(path, &AVDCollection{ListPages: 1, ListedCount: 30}); err != nil {
+				t.Fatal(err)
+			}
+			handler.clientFn = func(time.Duration, int) *AVDClient {
+				client := NewAVDClient(0, 2)
+				client.httpClient.Transport = avdRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+					body := `阿里云漏洞库<table><tbody></tbody></table>`
+					return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+				})
+				return client
+			}
+			execute := handler.Execute
+			if mode == "incremental" {
+				execute = handler.ExecuteIncremental
+			}
+			err := execute(context.Background(), entity.ScheduledJob{ConfigJSON: "{}"}, entity.ScheduledJobRun{}, nil)
+			if err == nil || !strings.Contains(err.Error(), "第 1 页") {
+				t.Fatalf("expected first page failure, got %v", err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var previous AVDCollection
+			if err := json.Unmarshal(data, &previous); err != nil {
+				t.Fatal(err)
+			}
+			if len(repo.records) != 0 || previous.ListedCount != 30 {
+				t.Fatal("empty first page changed stored data")
+			}
+		})
+	}
+}
+
+func TestParseAVDListRejectsUnexpectedPages(t *testing.T) {
+	for name, body := range map[string]string{
+		"verification": `<title>滑动验证页面</title><h1>访问验证</h1>`,
+		"shell":        `<title>阿里云漏洞库</title><div id="app"></div>`,
+		"invalid row":  `阿里云漏洞库<table><tbody><tr><td>未知结构</td></tr></tbody></table>`,
+		"error":        `阿里云漏洞库 请求错误<table><tbody></tbody></table>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			if _, err := parseAVDList([]byte(body)); err == nil {
+				t.Fatal("unexpected page accepted as end of list")
+			}
+		})
+	}
+}
+
+func TestAVDClientStopsOnAccessVerification(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		page         string
+		wantRequests int
+	}{
+		{"list", `<title>滑动验证页面</title><script>var renderData = {}</script>`, 1},
+		{"detail", `<h1>访问验证</h1><div>请按住滑块，拖动到最右边</div>`, 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := NewAVDClient(0, 3)
+			requests := 0
+			client.httpClient.Transport = avdRoundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				requests++
+				body := tc.page
+				if tc.name == "detail" && requests == 1 {
+					body = `<table><tbody>
+<tr><td><a href="/detail?id=AVD-2026-1">AVD-2026-1</a></td><td>Example A</td><td>type</td><td>2026-01-01</td><td></td></tr>
+<tr><td><a href="/detail?id=AVD-2026-2">AVD-2026-2</a></td><td>Example B</td><td>type</td><td>2026-01-02</td><td></td></tr>
+</tbody></table>`
+				}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body)), Request: req}, nil
+			})
+			_, err := client.Collect(context.Background())
+			if !errors.Is(err, errAVDVerificationRequired) || requests != tc.wantRequests {
+				t.Fatalf("requests=%d, err=%v, expected verification failure after %d requests", requests, err, tc.wantRequests)
+			}
+		})
+	}
 }
 
 func TestAVDHandlerIncrementalStopsOnlyCompositeRun(t *testing.T) {

@@ -72,6 +72,13 @@ func Run() error {
 	}
 	scanTaskRepository := repository.NewScanTaskRepository(db)
 	vulnerabilityRepository := repository.NewVulnerabilityRepository(db)
+	ignoreRules := repository.NewVulnerabilityIgnoreRuleRepository(db)
+	ignoreCtx, cancelIgnore := context.WithTimeout(context.Background(), 15*time.Second)
+	ignoreErr := ignoreRules.Migrate(ignoreCtx)
+	cancelIgnore()
+	if ignoreErr != nil {
+		return fmt.Errorf("初始化可忽略漏洞规则表失败: %w", ignoreErr)
+	}
 	assetDomainRepository := repository.NewAssetDomainRepository(db)
 	assetDomainScreenshotRepository := repository.NewAssetDomainScreenshotRepository(db)
 	screenshotMigrationCtx, cancelScreenshotMigration := context.WithTimeout(context.Background(), 15*time.Second)
@@ -154,6 +161,7 @@ func Run() error {
 	scanTaskService := service.NewScanTaskService(
 		scanTaskRepository,
 		vulnerabilityRepository,
+		ignoreRules,
 		assetDomainRepository,
 		assetDomainScreenshotRepository,
 		assetHostRepository,
@@ -259,7 +267,7 @@ func Run() error {
 		authService,
 		handler.NewTemplateHandler(templateService),
 		handler.NewScanTaskHandler(scanTaskService, scanReportService),
-		handler.NewVulnerabilityHandler(vulnerabilityService),
+		handler.NewVulnerabilityHandler(vulnerabilityService, service.NewVulnerabilityIgnoreRuleService(ignoreRules, logger)),
 		handler.NewAssetDomainHandler(assetDomainService),
 		handler.NewAssetHostHandler(assetHostService),
 		handler.NewAssetConfigCenterHandler(assetConfigCenterService),

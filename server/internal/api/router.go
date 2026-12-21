@@ -75,6 +75,12 @@ func NewRouter(
 		protected.POST("/soc/vulnerabilities", socVulnerabilityHandler.Create)
 	}
 
+	rules := protected.Group("/vulnerability-ignore-rules")
+	rules.GET("", vulnerabilityHandler.ListIgnoreRules)
+	rules.POST("", vulnerabilityHandler.CreateIgnoreRule)
+	rules.PUT("/:id", vulnerabilityHandler.UpdateIgnoreRule)
+	rules.DELETE("/:id", vulnerabilityHandler.DeleteIgnoreRule)
+
 	protected.GET("/vulnerabilities", vulnerabilityHandler.List)
 	protected.GET("/vulnerabilities/by-asset", vulnerabilityHandler.ListByAsset)
 	protected.GET("/vulnerabilities/export", vulnerabilityHandler.Export)

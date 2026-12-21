@@ -32,9 +32,10 @@ const (
 )
 
 var (
-	aliyunAVDScriptPattern = regexp.MustCompile(`(?s)<script>(.*?)</script>`)
-	aliyunAVDIDPattern     = regexp.MustCompile(`^AVD-[0-9]{4}-[0-9]+$`)
-	aliyunAVDCWEPattern    = regexp.MustCompile(`(?i)^CWE-[0-9]+$`)
+	errAVDVerificationRequired = errors.New("阿里云 AVD 需要访问验证，已停止本次同步")
+	aliyunAVDScriptPattern     = regexp.MustCompile(`(?s)<script>(.*?)</script>`)
+	aliyunAVDIDPattern         = regexp.MustCompile(`^AVD-[0-9]{4}-[0-9]+$`)
+	aliyunAVDCWEPattern        = regexp.MustCompile(`(?i)^CWE-[0-9]+$`)
 )
 
 // AVDListItem 是阿里云高危列表页的一行。
@@ -174,6 +175,10 @@ func (c *AVDClient) collect(ctx context.Context, shouldStop func(context.Context
 			return result, fmt.Errorf("解析阿里云高危列表第 %d 页失败: %w", page, err)
 		}
 		if len(items) == 0 {
+			// 首页没有条目与增量同步中整页编号均已入库是两种不同的结果。
+			if page == 1 {
+				return result, errors.New("阿里云高危列表第 1 页没有有效条目，请检查页面结构或访问状态")
+			}
 			exhausted = true
 			if c.progress != nil {
 				message := fmt.Sprintf("已处理列表第 %d 页，未发现更多条目", page)
@@ -212,6 +217,9 @@ func (c *AVDClient) collect(ctx context.Context, shouldStop func(context.Context
 			seen[item.VulnerabilityID] = struct{}{}
 			result.CandidateCount++
 			body, fetchErr := c.fetch(ctx, item.DetailURL)
+			if errors.Is(fetchErr, errAVDVerificationRequired) {
+				return result, fmt.Errorf("获取 %s 详情失败: %w", item.VulnerabilityID, fetchErr)
+			}
 			if fetchErr != nil {
 				result.Errors = append(result.Errors, fmt.Sprintf("%s: %v", item.VulnerabilityID, fetchErr))
 				continue
@@ -276,6 +284,9 @@ func (c *AVDClient) fetch(ctx context.Context, target string) ([]byte, error) {
 				lastErr = errors.New("阿里云 WAF 未生成有效校验 URL")
 			}
 		}
+		if errors.Is(lastErr, errAVDVerificationRequired) {
+			return nil, lastErr
+		}
 		if err := sleepContext(ctx, time.Duration(attempt+1)*time.Second); err != nil {
 			return nil, err
 		}
@@ -302,6 +313,11 @@ func (c *AVDClient) get(ctx context.Context, target string) ([]byte, bool, error
 	}
 	if len(body) > aliyunAVDMaxBody {
 		return nil, false, errors.New("阿里云页面超过响应大小限制")
+	}
+	// 滑块页也可能返回 HTTP 200 并包含 renderData，需要在通用页面处理前停止。
+	if bytes.Contains(body, []byte("滑动验证页面")) ||
+		(bytes.Contains(body, []byte("访问验证")) && bytes.Contains(body, []byte("请按住滑块"))) {
+		return nil, false, errAVDVerificationRequired
 	}
 	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
 		return nil, false, fmt.Errorf("阿里云响应状态码 %d", resp.StatusCode)
@@ -371,7 +387,8 @@ func parseAVDList(body []byte) ([]AVDListItem, error) {
 		return nil, err
 	}
 	items := make([]AVDListItem, 0)
-	doc.Find("tbody > tr").Each(func(_ int, row *goquery.Selection) {
+	rows := doc.Find("tbody > tr")
+	rows.Each(func(_ int, row *goquery.Selection) {
 		link := row.Find("td > a[href]").First()
 		href, ok := link.Attr("href")
 		if !ok {
@@ -398,9 +415,12 @@ func parseAVDList(body []byte) ([]AVDListItem, error) {
 		items = append(items, AVDListItem{VulnerabilityID: id, Title: cleanText(cells.Eq(1).Text()), VulnerabilityType: cleanText(cells.Eq(2).Text()), Disclosure: cleanText(cells.Eq(3).Text()), Statuses: statuses, DetailURL: detail})
 	})
 	if len(items) == 0 {
-		pageText := cleanText(doc.Text())
-		if strings.Contains(pageText, "请求错误") || !strings.Contains(pageText, "阿里云漏洞库") {
+		pageText := cleanText(doc.Find("title, body").Text())
+		if strings.Contains(pageText, "请求错误") || !strings.Contains(pageText, "阿里云漏洞库") || doc.Find("table tbody").Length() == 0 {
 			return nil, errors.New("响应不是有效的阿里云漏洞列表页")
+		}
+		if rows.Length() > 0 {
+			return nil, errors.New("阿里云高危列表存在数据行但未识别到有效条目，请检查页面结构")
 		}
 	}
 	return items, nil
