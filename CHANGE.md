@@ -1,3 +1,9 @@
+## 2026-12-25 11:33 修复 Flow 请求数预估空指针崩溃
+
+- `pkg/tmplexec/flow/request_count.go` 仅在语法树包含 `finally` 块时累加该块的请求数。修复任务 689 在加载合法的 `try…catch` 模板时因访问空指针而退出的问题。
+- `pkg/tmplexec/flow/request_count_test.go` 增加 `try…catch`、`try…finally` 和两者同时存在的回归用例。修复前复现了任务日志中的空指针异常，修复后请求数预估和关联的模板定向测试通过。回归用例使用模拟请求对象，未发起网络请求。
+- 重新构建并替换部署环境使用的扫描器后生效。
+
 ## 2026-12-16 11:52 扫描任务增加域名解析 IP 禁扫开关
 
 - 变动目录：`cmd/nuclei/`、`internal/runner/`、`pkg/types/`、`pkg/input/provider/list/`、`pkg/protocols/common/protocolstate/`、`pkg/js/libs/cryptoinventory/`；同步修改 `server/` 的任务配置、数据库字段迁移、预检和接口文档。按用户授权同步修改独立前端仓库。

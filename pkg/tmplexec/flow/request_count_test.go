@@ -47,6 +47,36 @@ func TestEstimateRequestsFallsBackForDynamicLoopSource(t *testing.T) {
 	require.Equal(t, 1, got)
 }
 
+func TestEstimateRequestsTryStatement(t *testing.T) {
+	requests := []protocols.Request{&estimateRequest{id: "check", requests: 2}}
+	tests := []struct {
+		name   string
+		source string
+		want   int
+	}{
+		{
+			name:   "catch without finally",
+			source: `if (condition) { try { http("check"); } catch (err) { http("check"); http("check"); } }`,
+			want:   4,
+		},
+		{
+			name:   "finally without catch",
+			source: `try { http("check"); } finally { http("check"); }`,
+			want:   4,
+		},
+		{
+			name:   "catch and finally",
+			source: `try { http("check"); } catch (err) { http("check"); http("check"); } finally { http("check"); }`,
+			want:   6,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, EstimateRequests(requests, tt.source))
+		})
+	}
+}
+
 type estimateProgress struct {
 	added int64
 }

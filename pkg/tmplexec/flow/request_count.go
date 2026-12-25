@@ -95,7 +95,10 @@ func (e requestEstimator) statement(statement ast.Statement) int {
 				body = catcher
 			}
 		}
-		return body + e.statement(statement.Finally)
+		if statement.Finally != nil {
+			body += e.statement(statement.Finally)
+		}
+		return body
 	case *ast.ReturnStatement:
 		return e.expression(statement.Argument)
 	case *ast.ThrowStatement:
