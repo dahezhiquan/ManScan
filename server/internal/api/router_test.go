@@ -229,6 +229,7 @@ func (noopScanTaskHandler) DownloadRawLogsArchive(*gin.Context) {
 type noopVulnerabilityHandler struct{}
 
 func (noopVulnerabilityHandler) ListIgnoreRules(*gin.Context)  {}
+func (noopVulnerabilityHandler) ApplyIgnoreRule(*gin.Context)  {}
 func (noopVulnerabilityHandler) CreateIgnoreRule(*gin.Context) {}
 func (noopVulnerabilityHandler) UpdateIgnoreRule(*gin.Context) {}
 func (noopVulnerabilityHandler) DeleteIgnoreRule(*gin.Context) {}

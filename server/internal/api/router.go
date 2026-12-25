@@ -78,6 +78,7 @@ func NewRouter(
 	rules := protected.Group("/vulnerability-ignore-rules")
 	rules.GET("", vulnerabilityHandler.ListIgnoreRules)
 	rules.POST("", vulnerabilityHandler.CreateIgnoreRule)
+	rules.POST("/apply", vulnerabilityHandler.ApplyIgnoreRule)
 	rules.PUT("/:id", vulnerabilityHandler.UpdateIgnoreRule)
 	rules.DELETE("/:id", vulnerabilityHandler.DeleteIgnoreRule)
 

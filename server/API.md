@@ -2107,10 +2107,10 @@ curl -o vulnerabilities.xlsx "http://127.0.0.1:8686/api/v1/vulnerabilities/expor
 
 ### 可忽略漏洞规则
 
-服务启动时同步 `manscan_vulnerability_ignore_rules` 表。全局规则按 `template_id` 和 `network_scope` 精确匹配，模板 ID 区分大小写。同一模板可以分别配置内网和外网规则，名称和原因只用于展示。增删改只影响之后入库的检出结果，不追溯历史记录，也不会在删除规则时自动恢复已忽略的漏洞。
+服务启动时同步 `manscan_vulnerability_ignore_rules` 表。全局规则按 `template_id` 和 `network_scope` 精确匹配，模板 ID 区分大小写。同一模板可以分别配置内网和外网规则，名称和原因只用于展示。新增或更新时，在同一事务中按保存后的条件分批匹配漏洞库及更新状态。仅未审核、复发、有风险暂时忽略转为已忽略。未知区域及其他状态不变。变更范围或删除规则不会自动恢复之前已忽略的漏洞。保存时若需要读取网段且读取失败，或回填失败，整次写入回滚并返回 `50001`。
 
 - 优先使用资产端点，缺失时使用资产主机。有效的多段域名中任一标签以 `-int` 结尾时按内网处理，其他多段域名按外网处理。域名同时带有解析 IP 时仍按域名判定。
-- IP 复用资产配置中心的 network 网段匹配顺序。区域名含“内网”或“私网”时为内网，含“外网”或“公网”时为外网。区域未标明范围时，IPv4 私有地址和 IPv6 唯一本地地址按内网处理。范围冲突、其余无法判断的地址、网段配置读取失败的 IP 均不自动忽略。
+- IP 按资产配置中心 `network` 网段的既有顺序取首个匹配区域。区域名去掉首尾空白后，只有精确等于 `外网EIP` 才按外网处理，其他已识别区域均按内网处理。未匹配网段、区域名为空或为 `未知`、网段配置读取失败时均不自动忽略。IPv4 和 IPv6 均不根据地址是否私有推断网络范围。
 - 每批检出结果入库前读取对应规则。命中时新漏洞直接写为 `ignored`。已有 `ignored`、`confirmed`、`ticketed`、`fixed`、`false_positive` 保持原状态，已修复漏洞同时保留原 `fixed_at`。仅 `unreviewed`、`recurred`、`risk_ignored` 转为 `ignored`。照常更新最近发现时间等检出信息。规则查询失败时按原有逻辑入库。首次新增高危、严重漏洞的通知条件保持不变。
 
 以下接口均需 Bearer 登录凭证。成功返回 HTTP 200 和 `{"code":0,"message":"success","data":...}`。错误响应的 `data` 为 `null`，`message` 为具体原因。公共错误码为 `40001`（参数错误）、`40101`（未登录或凭证失效）、`50001`（服务端处理失败）。写操作仅管理员可用，权限不足返回 `40301`。
@@ -2138,6 +2138,23 @@ Content-Type: application/json
 ```json
 {"code":0,"message":"success","data":{"id":12,"template_id":"demo-rule","network_scope":"internal","vulnerability_name":"示例漏洞","reason":"已完成内网风险评估","created_at":"2026-12-21T10:00:00+08:00","updated_at":"2026-12-21T10:00:00+08:00"}}
 ```
+
+#### 从漏洞页面新建忽略策略
+
+`POST /api/v1/vulnerability-ignore-rules/apply` 仅管理员可用。JSON 必填字符串 `template_id` 的校验同新增，必填字符串 `network_scope` 取 `internal`、`external` 或 `both`。可选字符串 `vulnerability_name` 最多 255 字符。无需提供原因。
+
+```http
+POST /api/v1/vulnerability-ignore-rules/apply
+Content-Type: application/json
+
+{"template_id":"demo-rule","network_scope":"both","vulnerability_name":"示例漏洞"}
+```
+
+```json
+{"code":0,"message":"success","data":{"created_count":2,"ignored_count":5}}
+```
+
+`both` 对应内网和外网各一条记录，不含未知区域。仅补齐缺失的策略，保留已有策略的名称和原因，并对所选范围重新匹配存量漏洞。返回新增策略数 `created_count` 和本次转为已忽略的漏洞数 `ignored_count`，均为非负整数。参数错误返回 `40001`，登录失效返回 `40101`，无权限返回 `40301`，事务失败返回 `50001`。
 
 #### 修改可忽略漏洞规则
 
