@@ -379,6 +379,18 @@ curl "http://127.0.0.1:8686/api/v1/auth/me" \
   -H "Authorization: Bearer YOUR_ACCESS_TOKEN"
 ```
 
+### 用户角色与权限
+
+登录、获取当前用户以及用户管理接口的 `role` 使用下表中的标识。只有管理员可以分配角色。角色变更后，服务端在下一次请求时读取用户的当前角色。
+
+| 角色标识 | 显示名称 | 资产配置中心权限 |
+| --- | --- | --- |
+| `user` | 普通用户 | 仅查看 |
+| `asset_maintainer` | 资产维护喵 | 可查看全部配置，仅可新增、编辑全局扫描白名单（`scanDisabled`），不能删除任何配置 |
+| `admin` | 管理员 | 可查看、新增、编辑、删除全部分类的配置 |
+
+资产维护喵在其他模块沿用普通用户权限，包括只读查看可忽略漏洞规则。客户端应保留并展示 `asset_maintainer`，避免编辑用户时将其重置为 `user`。资产配置表单应为该角色固定白名单大分类，仅对白名单行显示编辑入口，隐藏删除入口。
+
 ### 获取用户列表
 
 - 请求方法和路径：`GET /api/v1/users`
@@ -436,7 +448,7 @@ curl "http://127.0.0.1:8686/api/v1/users?page=1&page_size=10" \
 |------|------|------|------|
 | `username` | `string` | 是 | 登录用户名，最长 64 个字符，必须唯一 |
 | `password` | `string` | 是 | 登录密码，长度必须大于 8 且最长 72 个字符，需同时包含字母、数字、标点或符号；服务端使用 bcrypt 哈希后入库 |
-| `role` | `string` | 否 | 角色，可选值：`admin`、`user`，默认 `user` |
+| `role` | `string` | 否 | 角色，可选值：`admin`、`asset_maintainer`、`user`，默认 `user` |
 | `status` | `string` | 否 | 状态，可选值：`enabled`、`disabled`、`locked`，默认 `enabled` |
 
 - 响应格式：
@@ -484,7 +496,7 @@ curl -X POST "http://127.0.0.1:8686/api/v1/users" \
 |------|------|------|------|
 | `username` | `string` | 是 | 路径参数，待修改的登录用户名 |
 | `password` | `string` | 否 | 新登录密码；传入时必须长度大于 8 且最长 72 个字符，并同时包含字母、数字、标点或符号 |
-| `role` | `string` | 否 | 新角色，可选值：`admin`、`user` |
+| `role` | `string` | 否 | 新角色，可选值：`admin`、`asset_maintainer`、`user` |
 | `status` | `string` | 否 | 新状态，可选值：`enabled`、`disabled`、`locked`；设置为 `enabled` 时会清零连续登录失败次数 |
 
 - 响应格式：
@@ -495,7 +507,7 @@ curl -X POST "http://127.0.0.1:8686/api/v1/users" \
   "message": "success",
   "data": {
     "username": "operator",
-    "role": "admin",
+    "role": "asset_maintainer",
     "status": "enabled",
     "last_login_at": null
   }
@@ -515,11 +527,7 @@ curl -X POST "http://127.0.0.1:8686/api/v1/users" \
 curl -X PUT "http://127.0.0.1:8686/api/v1/users/operator" \
   -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{
-    "password":"NEW_PASSWORD1!",
-    "role":"admin",
-    "status":"enabled"
-  }'
+  -d '{"role":"asset_maintainer"}'
 ```
 
 ### 删除用户
@@ -2655,6 +2663,8 @@ curl "http://127.0.0.1:8686/api/v1/asset-config-centers/options/small-categories
 
 - 请求方法和路径：`POST /api/v1/asset-config-centers`
 
+- 管理员可新增任意分类。资产维护喵只能新增全局扫描白名单，`big_category` 去除首尾空白后须精确等于 `scanDisabled`。
+
 - 请求参数：
 
 | 参数 | 类型 | 必填 | 说明 |
@@ -2673,18 +2683,19 @@ curl "http://127.0.0.1:8686/api/v1/asset-config-centers/options/small-categories
   "message": "success",
   "data": {
     "id": 1,
-    "item_name": "登录页配置",
-    "big_category": "前端",
-    "small_category": "页面",
+    "item_name": "demo.example.test",
+    "big_category": "scanDisabled",
+    "small_category": "示例分组",
     "status": "enabled",
-    "description": "登录页相关配置"
+    "description": "示例白名单"
   }
 }
 ```
 
 - 错误码说明：
   - `40001`：请求体非法，必填字段为空，`status` 不合法，或 `item_name` 已存在
-  - `40301`：当前用户不是管理员
+  - `40101`：未登录或凭证失效
+  - `40301`：当前角色无新增权限，或目标分类超出授权范围
   - `50001`：新增资产配置项失败
 
 - 使用示例：
@@ -2693,12 +2704,14 @@ curl "http://127.0.0.1:8686/api/v1/asset-config-centers/options/small-categories
 curl -X POST "http://127.0.0.1:8686/api/v1/asset-config-centers" \
   -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"item_name":"登录页配置","big_category":"前端","small_category":"页面","status":"enabled","description":"登录页相关配置"}'
+  -d '{"item_name":"demo.example.test","big_category":"scanDisabled","small_category":"示例分组","status":"enabled","description":"示例白名单"}'
 ```
 
 ## 29. 编辑资产配置项
 
 - 请求方法和路径：`PUT /api/v1/asset-config-centers/:id`
+
+- 管理员可编辑任意分类。资产维护喵只能编辑已有的全局扫描白名单记录，原记录和更新后的 `big_category` 必须均为 `scanDisabled`。允许修改项名称、小分类、启停状态和说明。
 
 - 请求参数：
 
@@ -2719,9 +2732,9 @@ curl -X POST "http://127.0.0.1:8686/api/v1/asset-config-centers" \
   "message": "success",
   "data": {
     "id": 1,
-    "item_name": "登录页配置",
-    "big_category": "前端",
-    "small_category": "页面",
+    "item_name": "demo.example.test",
+    "big_category": "scanDisabled",
+    "small_category": "示例分组",
     "status": "disabled",
     "description": "暂不启用"
   }
@@ -2730,7 +2743,8 @@ curl -X POST "http://127.0.0.1:8686/api/v1/asset-config-centers" \
 
 - 错误码说明：
   - `40001`：路径 ID 非法，请求体非法，必填字段为空，`status` 不合法，或 `item_name` 已存在
-  - `40301`：当前用户不是管理员
+  - `40101`：未登录或凭证失效
+  - `40301`：当前角色无编辑权限，或原分类、目标分类任一超出授权范围
   - `40401`：资产配置项不存在
   - `50001`：编辑资产配置项失败
 
@@ -2740,12 +2754,14 @@ curl -X POST "http://127.0.0.1:8686/api/v1/asset-config-centers" \
 curl -X PUT "http://127.0.0.1:8686/api/v1/asset-config-centers/1" \
   -H "Authorization: Bearer YOUR_ACCESS_TOKEN" \
   -H "Content-Type: application/json" \
-  -d '{"item_name":"登录页配置","big_category":"前端","small_category":"页面","status":"disabled","description":"暂不启用"}'
+  -d '{"item_name":"demo.example.test","big_category":"scanDisabled","small_category":"示例分组","status":"disabled","description":"暂不启用"}'
 ```
 
 ## 30. 删除资产配置项
 
 - 请求方法和路径：`DELETE /api/v1/asset-config-centers/:id`
+
+- 仅管理员可删除。资产维护喵也不能删除全局扫描白名单记录。
 
 - 请求参数：
 
@@ -2768,6 +2784,7 @@ curl -X PUT "http://127.0.0.1:8686/api/v1/asset-config-centers/1" \
 
 - 错误码说明：
   - `40001`：路径 ID 非法
+  - `40101`：未登录或凭证失效
   - `40301`：当前用户不是管理员
   - `40401`：资产配置项不存在
   - `50001`：删除资产配置项失败

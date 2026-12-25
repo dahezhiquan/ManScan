@@ -7,6 +7,7 @@ import (
 
 	"ManScan/server/internal/model/dto"
 	"ManScan/server/internal/model/entity"
+	"ManScan/server/internal/repository"
 
 	"gorm.io/gorm"
 )
@@ -66,7 +67,7 @@ func TestAssetConfigCenterServiceCreateRejectsDuplicateItemName(t *testing.T) {
 	}
 	svc := NewAssetConfigCenterService(repo)
 
-	_, err := svc.Create(context.Background(), dto.CreateAssetConfigCenterRequest{
+	_, err := svc.Create(context.Background(), adminUserRole, dto.CreateAssetConfigCenterRequest{
 		ItemName:      "Alpha Config",
 		BigCategory:   "app",
 		SmallCategory: "web",
@@ -86,7 +87,7 @@ func TestAssetConfigCenterServiceUpdateAllowsCurrentItemName(t *testing.T) {
 	}
 	svc := NewAssetConfigCenterService(repo)
 
-	item, err := svc.Update(context.Background(), 7, dto.UpdateAssetConfigCenterRequest{
+	item, err := svc.Update(context.Background(), adminUserRole, 7, dto.UpdateAssetConfigCenterRequest{
 		ItemName:      " Alpha Config ",
 		BigCategory:   " app ",
 		SmallCategory: " web ",
@@ -154,6 +155,14 @@ func (s *assetConfigCenterRepositoryStub) FindByID(_ context.Context, _ int64) (
 		return nil, gorm.ErrRecordNotFound
 	}
 	return s.itemByID, nil
+}
+
+func (s *assetConfigCenterRepositoryStub) WithLockedItem(ctx context.Context, itemID int64, fn func(repository.AssetConfigCenterRepository, *entity.AssetConfigCenter) error) error {
+	item, err := s.FindByID(ctx, itemID)
+	if err != nil {
+		return err
+	}
+	return fn(s, item)
 }
 
 func (s *assetConfigCenterRepositoryStub) FindByItemName(_ context.Context, _ string) (*entity.AssetConfigCenter, error) {

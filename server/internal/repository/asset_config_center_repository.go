@@ -8,6 +8,7 @@ import (
 	"ManScan/server/internal/model/entity"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 type AssetConfigCenterRepository interface {
@@ -15,6 +16,7 @@ type AssetConfigCenterRepository interface {
 	List(ctx context.Context, query dto.ListAssetConfigCentersQuery) (*dto.PageResult[entity.AssetConfigCenter], error)
 	ListSmallCategoriesByBigCategories(ctx context.Context, bigCategories []string) ([]string, error)
 	FindByID(ctx context.Context, itemID int64) (*entity.AssetConfigCenter, error)
+	WithLockedItem(ctx context.Context, itemID int64, fn func(AssetConfigCenterRepository, *entity.AssetConfigCenter) error) error
 	FindByItemName(ctx context.Context, itemName string) (*entity.AssetConfigCenter, error)
 	Update(ctx context.Context, item *entity.AssetConfigCenter) error
 	Delete(ctx context.Context, itemID int64) (int64, error)
@@ -99,6 +101,17 @@ func (r *assetConfigCenterRepository) FindByID(ctx context.Context, itemID int64
 		return nil, err
 	}
 	return &item, nil
+}
+
+// WithLockedItem 在同一事务中锁定配置项，避免校验分类后被其他操作改类。
+func (r *assetConfigCenterRepository) WithLockedItem(ctx context.Context, itemID int64, fn func(AssetConfigCenterRepository, *entity.AssetConfigCenter) error) error {
+	return r.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		var item entity.AssetConfigCenter
+		if err := tx.WithContext(ctx).Clauses(clause.Locking{Strength: "UPDATE"}).First(&item, itemID).Error; err != nil {
+			return err
+		}
+		return fn(NewAssetConfigCenterRepository(tx), &item)
+	})
 }
 
 func (r *assetConfigCenterRepository) FindByItemName(ctx context.Context, itemName string) (*entity.AssetConfigCenter, error) {

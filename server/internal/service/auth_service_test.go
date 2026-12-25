@@ -356,6 +356,33 @@ func TestAuthServiceCreateUserAndListUsers(t *testing.T) {
 	}
 }
 
+func TestAuthServiceAssetMaintainerRole(t *testing.T) {
+	ctx := context.Background()
+	svc := newAuthServiceForTest(newAuthServiceTestDB(t), time.Hour)
+	const username = "example-maintainer"
+	const password = "Example-only-912!"
+	created, err := svc.CreateUser(ctx, dto.CreateUserRequest{
+		Username: username, Password: password, Role: " ASSET_MAINTAINER ",
+	})
+	if err != nil || created.Role != "asset_maintainer" {
+		t.Fatalf("create maintainer: user=%+v err=%v", created, err)
+	}
+	login, err := svc.Login(ctx, newValidLoginRequestForTest(t, svc, username, password), "", "")
+	if err != nil || login.User.Role != assetMaintainerRole {
+		t.Fatalf("login role mismatch or login failed: %v", err)
+	}
+	for _, role := range []string{defaultUserRole, assetMaintainerRole} {
+		updated, err := svc.UpdateUser(ctx, username, dto.UpdateUserRequest{Role: &role})
+		if err != nil || updated.Role != role {
+			t.Fatalf("update role to %s: user=%+v err=%v", role, updated, err)
+		}
+		current, err := svc.Authenticate(ctx, login.AccessToken)
+		if err != nil || current.User.Role != role {
+			t.Fatalf("expected current role %s for existing session: %v", role, err)
+		}
+	}
+}
+
 func TestAuthServiceCreateUserRejectsDuplicateUsername(t *testing.T) {
 	db := newAuthServiceTestDB(t)
 	authService := newAuthServiceForTest(db, time.Hour)

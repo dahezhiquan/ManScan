@@ -86,7 +86,7 @@ func TestAssetConfigCenterHandlerCreateReturnsInvalidParamsForDuplicateItemName(
 	}
 }
 
-func TestAssetConfigCenterHandlerWriteActionsRequireAdmin(t *testing.T) {
+func TestAssetConfigCenterHandlerRejectsOrdinaryUserWrites(t *testing.T) {
 	t.Parallel()
 
 	svc := &assetConfigCenterServiceStub{}
@@ -186,7 +186,7 @@ type assetConfigCenterServiceStub struct {
 	deleteErr                error
 }
 
-func (s *assetConfigCenterServiceStub) Create(_ context.Context, _ dto.CreateAssetConfigCenterRequest) (*dto.AssetConfigCenterListItem, error) {
+func (s *assetConfigCenterServiceStub) Create(_ context.Context, _ string, _ dto.CreateAssetConfigCenterRequest) (*dto.AssetConfigCenterListItem, error) {
 	if s.createErr != nil {
 		return nil, s.createErr
 	}
@@ -208,7 +208,7 @@ func (s *assetConfigCenterServiceStub) SmallCategoryOptions(_ context.Context, q
 	return &dto.AssetConfigCenterOptions{Items: []string{"web"}}, nil
 }
 
-func (s *assetConfigCenterServiceStub) Update(_ context.Context, _ int64, _ dto.UpdateAssetConfigCenterRequest) (*dto.AssetConfigCenterListItem, error) {
+func (s *assetConfigCenterServiceStub) Update(_ context.Context, _ string, _ int64, _ dto.UpdateAssetConfigCenterRequest) (*dto.AssetConfigCenterListItem, error) {
 	if s.updateErr != nil {
 		return nil, s.updateErr
 	}

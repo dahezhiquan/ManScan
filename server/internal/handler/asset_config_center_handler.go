@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 
+	"ManScan/server/internal/middleware"
 	"ManScan/server/internal/model/dto"
 	"ManScan/server/internal/pkg/errcode"
 	"ManScan/server/internal/pkg/response"
@@ -32,8 +33,9 @@ func NewAssetConfigCenterHandler(assetConfigCenterService service.AssetConfigCen
 }
 
 func (h *assetConfigCenterHandler) Create(c *gin.Context) {
-	if !isAdminRequest(c) {
-		response.Fail(c, errcode.Forbidden, "仅管理员可新增资产配置项")
+	role := c.GetString(middleware.ContextUserRoleKey)
+	if !service.CanEditAssetConfigs(role) {
+		response.Fail(c, errcode.Forbidden, "无权新增资产配置项")
 		return
 	}
 
@@ -43,7 +45,7 @@ func (h *assetConfigCenterHandler) Create(c *gin.Context) {
 		return
 	}
 
-	data, serviceErr := h.service.Create(c.Request.Context(), request)
+	data, serviceErr := h.service.Create(c.Request.Context(), role, request)
 	if serviceErr != nil {
 		handleAssetConfigCenterError(c, serviceErr, "新增资产配置项失败")
 		return
@@ -101,8 +103,9 @@ func (h *assetConfigCenterHandler) SmallCategoryOptions(c *gin.Context) {
 }
 
 func (h *assetConfigCenterHandler) Update(c *gin.Context) {
-	if !isAdminRequest(c) {
-		response.Fail(c, errcode.Forbidden, "仅管理员可编辑资产配置项")
+	role := c.GetString(middleware.ContextUserRoleKey)
+	if !service.CanEditAssetConfigs(role) {
+		response.Fail(c, errcode.Forbidden, "无权编辑资产配置项")
 		return
 	}
 
@@ -118,7 +121,7 @@ func (h *assetConfigCenterHandler) Update(c *gin.Context) {
 		return
 	}
 
-	data, serviceErr := h.service.Update(c.Request.Context(), itemID, request)
+	data, serviceErr := h.service.Update(c.Request.Context(), role, itemID, request)
 	if serviceErr != nil {
 		handleAssetConfigCenterError(c, serviceErr, "编辑资产配置项失败")
 		return
@@ -157,6 +160,10 @@ func parseAssetConfigCenterID(raw string) (int64, error) {
 }
 
 func handleAssetConfigCenterError(c *gin.Context, err error, fallbackMessage string) {
+	if errors.Is(err, service.ErrAssetConfigForbidden) {
+		response.Fail(c, errcode.Forbidden, service.ErrAssetConfigForbidden.Error())
+		return
+	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		response.Fail(c, errcode.NotFound, "资产配置项不存在")
 		return

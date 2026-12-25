@@ -63,6 +63,7 @@ const (
 	userStatusLocked                  = "locked"
 	defaultUserRole                   = "user"
 	adminUserRole                     = "admin"
+	assetMaintainerRole               = "asset_maintainer"
 	maxLoginFailures                  = 5
 	minCreateUserPasswordLength       = 8
 	maxBCryptPasswordLength           = 72
@@ -569,7 +570,7 @@ func normalizeCreateUserStatus(status string) string {
 
 func isValidUserRole(role string) bool {
 	switch role {
-	case defaultUserRole, adminUserRole:
+	case defaultUserRole, adminUserRole, assetMaintainerRole:
 		return true
 	default:
 		return false

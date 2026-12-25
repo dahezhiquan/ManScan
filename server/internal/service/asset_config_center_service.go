@@ -13,10 +13,10 @@ import (
 )
 
 type AssetConfigCenterService interface {
-	Create(ctx context.Context, request dto.CreateAssetConfigCenterRequest) (*dto.AssetConfigCenterListItem, error)
+	Create(ctx context.Context, role string, request dto.CreateAssetConfigCenterRequest) (*dto.AssetConfigCenterListItem, error)
 	List(ctx context.Context, query dto.ListAssetConfigCentersQuery) (*dto.PageResult[dto.AssetConfigCenterListItem], error)
 	SmallCategoryOptions(ctx context.Context, query dto.ListAssetConfigCenterSmallCategoryOptionsQuery) (*dto.AssetConfigCenterOptions, error)
-	Update(ctx context.Context, itemID int64, request dto.UpdateAssetConfigCenterRequest) (*dto.AssetConfigCenterListItem, error)
+	Update(ctx context.Context, role string, itemID int64, request dto.UpdateAssetConfigCenterRequest) (*dto.AssetConfigCenterListItem, error)
 	Delete(ctx context.Context, itemID int64) (*dto.DeleteAssetConfigCenterResponse, error)
 }
 
@@ -28,20 +28,41 @@ func NewAssetConfigCenterService(repo repository.AssetConfigCenterRepository) As
 	return &assetConfigCenterService{repository: repo}
 }
 
+var ErrAssetConfigForbidden = errors.New("无权新增或编辑该分类的资产配置项")
 var ErrInvalidAssetConfigCenter = errors.New("资产配置中心参数不合法")
 var ErrDuplicateAssetConfigCenterItemName = errors.New("资产配置中心项名称已存在")
 
 const (
+	scanAllowlistCategory           = "scanDisabled"
 	assetConfigCenterStatusEnabled  = "enabled"
 	assetConfigCenterStatusDisabled = "disabled"
 )
 
-func (s *assetConfigCenterService) Create(ctx context.Context, request dto.CreateAssetConfigCenterRequest) (*dto.AssetConfigCenterListItem, error) {
+// CanEditAssetConfigs 判断当前角色是否有新增或编辑入口，具体分类在保存时校验。
+func CanEditAssetConfigs(role string) bool {
+	switch normalizeUserRole(role) {
+	case adminUserRole, assetMaintainerRole:
+		return true
+	default:
+		return false
+	}
+}
+
+func canEditAssetConfigCategory(role, category string) bool {
+	role = normalizeUserRole(role)
+	return role == adminUserRole || (role == assetMaintainerRole && category == scanAllowlistCategory)
+}
+
+// Create 仅允许管理员或有对应分类权限的资产维护喵新增配置。
+func (s *assetConfigCenterService) Create(ctx context.Context, role string, request dto.CreateAssetConfigCenterRequest) (*dto.AssetConfigCenterListItem, error) {
 	item, err := buildAssetConfigCenterEntity(request.ItemName, request.BigCategory, request.SmallCategory, request.Status, request.Description)
 	if err != nil {
 		return nil, err
 	}
-	if err := s.ensureUniqueItemName(ctx, item.ItemName, 0); err != nil {
+	if !canEditAssetConfigCategory(role, item.BigCategory) {
+		return nil, ErrAssetConfigForbidden
+	}
+	if err := ensureUniqueItemName(ctx, s.repository, item.ItemName, 0); err != nil {
 		return nil, err
 	}
 	if err := s.repository.Create(ctx, item); err != nil {
@@ -80,24 +101,29 @@ func (s *assetConfigCenterService) SmallCategoryOptions(ctx context.Context, que
 	return &dto.AssetConfigCenterOptions{Items: items}, nil
 }
 
-func (s *assetConfigCenterService) Update(ctx context.Context, itemID int64, request dto.UpdateAssetConfigCenterRequest) (*dto.AssetConfigCenterListItem, error) {
+// Update 同时校验原分类和目标分类，防止通过改类操作越权。
+func (s *assetConfigCenterService) Update(ctx context.Context, role string, itemID int64, request dto.UpdateAssetConfigCenterRequest) (*dto.AssetConfigCenterListItem, error) {
 	if itemID <= 0 {
 		return nil, ErrInvalidAssetConfigCenter
 	}
-	if _, err := s.repository.FindByID(ctx, itemID); err != nil {
-		return nil, err
-	}
-
 	item, err := buildAssetConfigCenterEntity(request.ItemName, request.BigCategory, request.SmallCategory, request.Status, request.Description)
 	if err != nil {
 		return nil, err
 	}
-	item.ID = itemID
-
-	if err := s.ensureUniqueItemName(ctx, item.ItemName, itemID); err != nil {
-		return nil, err
+	if !canEditAssetConfigCategory(role, item.BigCategory) {
+		return nil, ErrAssetConfigForbidden
 	}
-	if err := s.repository.Update(ctx, item); err != nil {
+	item.ID = itemID
+	err = s.repository.WithLockedItem(ctx, itemID, func(tx repository.AssetConfigCenterRepository, current *entity.AssetConfigCenter) error {
+		if !canEditAssetConfigCategory(role, current.BigCategory) {
+			return ErrAssetConfigForbidden
+		}
+		if err := ensureUniqueItemName(ctx, tx, item.ItemName, itemID); err != nil {
+			return err
+		}
+		return tx.Update(ctx, item)
+	})
+	if err != nil {
 		return nil, err
 	}
 
@@ -148,8 +174,8 @@ func buildAssetConfigCenterEntity(itemName, bigCategory, smallCategory, status, 
 	return item, nil
 }
 
-func (s *assetConfigCenterService) ensureUniqueItemName(ctx context.Context, itemName string, currentID int64) error {
-	existing, err := s.repository.FindByItemName(ctx, itemName)
+func ensureUniqueItemName(ctx context.Context, repo repository.AssetConfigCenterRepository, itemName string, currentID int64) error {
+	existing, err := repo.FindByItemName(ctx, itemName)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil
